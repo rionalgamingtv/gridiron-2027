@@ -1,0 +1,8 @@
+{
+  "name": "Gridiron Franchise 27",
+  "description": "Madden-style NFL football game and franchise simulator with visual gameplay across all quarters and overtime, All-Madden difficulty, 2026-2027 rosters for all 32 teams, salary cap, free agency, player suspensions, playoffs, Super Bowl, and full owner mode with coach hiring, stadium construction, and city relocation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,367 @@
+export type Difficulty = 'ROOKIE' | 'PRO' | 'ALL_PRO' | 'ALL_MADDEN';
+
+export type QuarterLength = 2 | 3 | 5 | 15;
+
+export type Position =
+  | 'QB'
+  | 'RB'
+  | 'WR'
+  | 'TE'
+  | 'OL'
+  | 'DL'
+  | 'LB'
+  | 'CB'
+  | 'S'
+  | 'K'
+  | 'P';
+
+export type Conference = 'AFC' | 'NFC';
+export type Division = 'East' | 'North' | 'South' | 'West';
+
+export type SuspensionReason =
+  | 'PED / Drug Policy Violation'
+  | 'Substance Abuse Policy'
+  | 'Personal Conduct / Off-Field Incident'
+  | 'League Integrity / Gambling Policy'
+  | 'Team Conduct Violation';
+
+export interface PlayerSeasonStats {
+  gamesPlayed: number;
+  passYards: number;
+  passTD: number;
+  interceptions: number;
+  rushYards: number;
+  rushTD: number;
+  recYards: number;
+  recTD: number;
+  receptions: number;
+  tackles: number;
+  sacks: number;
+  defInt: number;
+  fgMade: number;
+  fgAtt: number;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  position: Position;
+  teamId: string | null; // null = Free Agent
+  age: number;
+  jersey: number;
+  ovr: number;
+  spd: number;
+  str: number;
+  awr: number;
+  thp?: number; // Throw power
+  tha?: number; // Throw accuracy
+  cth?: number; // Catching
+  tkl?: number; // Tackling
+  salary: number; // Annual cap hit in $M
+  yearsLeft: number;
+  askingPrice: number; // Free agency asking $M/yr
+  discipline: number; // 0-100 (lower = higher suspension risk)
+  suspensionWeeks: number; // 0 = active
+  suspensionReason?: SuspensionReason;
+  totalSuspensions: number;
+  stats: PlayerSeasonStats;
+}
+
+export type CoachRole = 'HC' | 'OC' | 'DC';
+
+export interface Coach {
+  id: string;
+  name: string;
+  role: CoachRole;
+  ovr: number;
+  age: number;
+  scheme: string;
+  salary: number; // $M per year
+  yearsLeft: number;
+  specialty: string;
+}
+
+export type StadiumStyle = 'CLASSIC_BOWL' | 'MODERN_DOME' | 'WATERFRONT';
+
+export interface Stadium {
+  name: string;
+  city: string;
+  style: StadiumStyle;
+  roof: 'Open-Air' | 'Retractable' | 'Fixed Dome';
+  turf: 'Natural Grass' | 'FieldTurf';
+  capacity: number;
+  condition: number; // 0-100
+  luxurySuitesLevel: number; // 1-5
+  scoreboardLevel: number; // 1-5
+  concessionsLevel: number; // 1-5
+  trainingFacilityLevel: number; // 1-5
+  imageUrl: string;
+}
+
+export interface Team {
+  id: string;
+  city: string;
+  name: string;
+  abbr: string;
+  conference: Conference;
+  division: Division;
+  primaryColor: string;
+  secondaryColor: string;
+  stadium: Stadium;
+  coaches: {
+    hc: Coach;
+    oc: Coach;
+    dc: Coach;
+  };
+  wins: number;
+  losses: number;
+  ties: number;
+  pf: number;
+  pa: number;
+  ownerFunds: number; // $M cash on hand
+  ticketPrice: number; // $ avg ticket
+  concessionPrice: number; // $ avg bundle
+  fanInterest: number; // 0-100
+  deadMoney: number; // $M dead cap for current year
+  relocatedFrom?: string;
+  isExpansion?: boolean;
+  joinedSeasonYear?: number;
+}
+
+export interface PendingExpansion {
+  id: string;
+  city: string;
+  region: string;
+  teamName: string;
+  abbr: string;
+  primaryColor: string;
+  secondaryColor: string;
+  conference: Conference;
+  division: Division;
+  stadiumName: string;
+  stadiumStyle: StadiumStyle;
+  entrySeasonYear: number;
+  fanDemand: number;
+  marketSize: string;
+}
+
+export interface RelocationIdentity {
+  name: string;
+  abbr: string;
+  primaryColor: string;
+  secondaryColor: string;
+}
+
+export interface RelocationCity {
+  id: string;
+  city: string;
+  region: string;
+  marketSize: 'Mega' | 'Large' | 'Mid-Major';
+  population: string;
+  fanDemand: number; // 0-100
+  stadiumSubsidy: number; // $M municipal contribution
+  relocationFee: number; // $M owner cost
+  description: string;
+  suggestedIdentities: RelocationIdentity[];
+}
+
+export interface ScheduledGame {
+  id: string;
+  week: number; // 1-18 reg season, 19 WC, 20 DIV, 21 CONF, 22 SB
+  homeTeamId: string;
+  awayTeamId: string;
+  played: boolean;
+  homeScore: number;
+  awayScore: number;
+  quarterScores?: {
+    home: number[];
+    away: number[];
+  };
+  overtime?: boolean;
+  isPlayoff?: boolean;
+  roundName?: string;
+  boxScore?: Record<string, LiveGameBoxEntry>;
+  mvpName?: string;
+  mvpLine?: string;
+}
+
+export interface PlayoffSeed {
+  seed: number;
+  teamId: string;
+  isDivisionWinner: boolean;
+  recordLabel: string;
+}
+
+export interface NewsItem {
+  id: string;
+  week: number;
+  category: 'SUSPENSION' | 'FREE_AGENCY' | 'OWNER' | 'GAME' | 'PLAYOFFS' | 'EXPANSION' | 'TRADE' | 'DRAFT';
+  headline: string;
+  detail: string;
+  teamId?: string;
+}
+
+export interface ChampionRecord {
+  seasonYear: number;
+  winnerTeamId: string;
+  loserTeamId: string;
+  winnerScore: number;
+  loserScore: number;
+  mvpName: string;
+  mvpStats: string;
+}
+
+export type PlayCategory = 'RUN' | 'SHORT_PASS' | 'DEEP_PASS' | 'SPECIAL_TEAMS';
+export type DefensePlayType =
+  | 'COVER_2'
+  | 'TAMPA_2'
+  | 'COVER_3'
+  | 'COVER_1'
+  | 'MAN_BLITZ'
+  | 'ZONE_BLITZ'
+  | 'ZERO_BLITZ'
+  | 'COVER_4'
+  | 'COVER_6'
+  | 'GOAL_LINE'
+  | 'PREVENT'
+  | 'FG_BLOCK';
+
+export type DefenseCategory = 'ZONE' | 'MAN' | 'BLITZ' | 'GOAL_ST';
+
+export interface OffensivePlay {
+  id: string;
+  name: string;
+  category: PlayCategory;
+  formation: string;
+  description: string;
+  qbKeeper?: boolean;
+  flipped?: boolean;
+  routes: {
+    targetIndex: number; // 0=WR1, 1=WR2, 2=TE, 3=RB
+    label: string;
+    key: string; // '1', '2', '3', '4'
+    waypoints: { dx: number; dy: number }[]; // relative yards from pre-snap pos
+  }[];
+  runLane?: { dx: number; dy: number };
+}
+
+export interface DefensivePlay {
+  id: string;
+  idType: DefensePlayType;
+  category?: DefenseCategory;
+  name: string;
+  formation: string;
+  description: string;
+  flipped?: boolean;
+  blitzCount: number;
+  coverageBonus: number;
+  runStopBonus: number;
+}
+
+export interface LiveGameBoxEntry {
+  playerId: string;
+  name: string;
+  pos: Position;
+  passYds: number;
+  passTD: number;
+  intThrown: number;
+  rushYds: number;
+  rushTD: number;
+  rec: number;
+  recYds: number;
+  recTD: number;
+  tackles: number;
+  sacks: number;
+  defInt: number;
+}
+
+export interface GameResultPayload {
+  gameId: string;
+  homeScore: number;
+  awayScore: number;
+  quarterScores: { home: number[]; away: number[] };
+  overtime: boolean;
+  boxScore: Record<string, LiveGameBoxEntry>;
+  mvpName: string;
+  mvpLine: string;
+}
+
+export interface SavedLiveGameState {
+  gameId: string;
+  quarterLength: QuarterLength;
+  controlMode: 'PLAYER' | 'COACH';
+  phase: 'PLAY_CALL' | 'PRE_SNAP' | 'PAT_CHOICE' | 'KICK_METER' | 'HALFTIME';
+  quarter: number;
+  clockSeconds: number;
+  playClock: number;
+  twoMinWarnedQ2: boolean;
+  twoMinWarnedQ4: boolean;
+  homeScore: number;
+  awayScore: number;
+  quarterScores: { home: number[]; away: number[] };
+  possession: 'home' | 'away';
+  ballOn: number;
+  down: number;
+  toGo: number;
+  homeTimeouts: number;
+  awayTimeouts: number;
+  otFirstTeam: 'home' | 'away' | null;
+  otPossessionsDone: number;
+  selectedOffPlayId: string;
+  selectedDefPlayId: string;
+  kickType: 'FG' | 'PAT';
+  playLog: string[];
+  boxScore: Record<string, LiveGameBoxEntry>;
+  savedAt: number;
+}
+
+export interface DraftPick {
+  id: string;
+  year: number;
+  round: number; // 1..7
+  originalTeamId: string;
+  ownerTeamId: string;
+}
+
+export interface DraftProspect {
+  id: string;
+  name: string;
+  position: Position;
+  college: string;
+  age: number;
+  jersey: number;
+  projectedRound: number; // 1..7
+  trueOvr: number;
+  scoutedRange: [number, number];
+  potential: 'Superstar' | 'Star' | 'Starter' | 'Backup';
+  spd: number;
+  str: number;
+  awr: number;
+  thp?: number;
+  tha?: number;
+  cth?: number;
+  tkl?: number;
+  // NFL Scouting Combine measurables
+  fortyYard: number;
+  benchReps: number;
+  verticalJump: number;
+  broadJump: number;
+  threeCone: number;
+  combineGrade: number;
+  combineTested: boolean;
+  scouted: boolean;
+  watchlisted?: boolean;
+  draftedByTeamId?: string | null;
+  draftedRound?: number;
+  draftedPick?: number;
+}
+
+export interface CpuTradeOffer {
+  id: string;
+  partnerTeamId: string;
+  userPlayerIds: string[];
+  userPickIds: string[];
+  partnerPlayerIds: string[];
+  partnerPickIds: string[];
+  pitch: string;
+}
