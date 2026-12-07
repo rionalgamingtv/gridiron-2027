@@ -1,0 +1,516 @@
+import React, { useState } from 'react';
+import { Calendar, CheckCircle2, Globe2, MapPin, Mic2, Shuffle, Sparkles, Tv } from 'lucide-react';
+import {
+  HalftimeShowConfig,
+  LeaguePhase,
+  PendingExpansion,
+  Team,
+} from '../types/nfl';
+import {
+  HALFTIME_STAGE_THEMES,
+  HALFTIME_STAR_POOL,
+  LEAGUE_PHASE_META,
+  MAX_FRANCHISE_SEASONS,
+  NFL_DRAFT_HOST_CITIES,
+  generateRandomHalftimeShow,
+  pickNextDraftHost,
+} from '../utils/franchiseEngine';
+import { ExpansionHubView } from './ExpansionHubView';
+
+interface NflOperationsViewProps {
+  teams: Team[];
+  seasonYear: number;
+  franchiseSeasonNumber: number;
+  currentWeek: number;
+  leaguePhase: LeaguePhase;
+  draftYear: number;
+  draftHostCity: string;
+  draftHostVenue: string;
+  pendingExpansions: PendingExpansion[];
+  halftimeShow: HalftimeShowConfig;
+  halftimeHistory: HalftimeShowConfig[];
+  onUpdateHalftimeShow: (config: HalftimeShowConfig) => void;
+  onUpdateDraftHost: (city: string, venue: string) => void;
+  onAddExpansionNow: (spec: PendingExpansion, takeControl: boolean) => void;
+  onScheduleExpansion: (spec: PendingExpansion) => void;
+  onActivateScheduledNow: (pendingId: string, takeControl: boolean) => void;
+  onCancelScheduled: (pendingId: string) => void;
+  onReturnToFranchise: () => void;
+}
+
+type OpsSubTab = 'HALFTIME' | 'EXPANSION' | 'CALENDAR';
+
+const CALENDAR_MILESTONES: {
+  phase: LeaguePhase;
+  timing: string;
+  title: string;
+  detail: string;
+}[] = [
+  {
+    phase: 'REGULAR_SEASON',
+    timing: 'September – Early January',
+    title: 'NFL Regular Season (Weeks 1–18)',
+    detail: '18-week regular season across all franchises leading to the 14-team NFL Playoffs.',
+  },
+  {
+    phase: 'PLAYOFFS',
+    timing: 'Mid January – Early February',
+    title: 'Playoffs, Super Bowl & Pro Bowl Honors',
+    detail: 'Single-elimination bracket ending in the Super Bowl. The Pro Bowl game is retired, while AFC & NFC Pro Bowl players are honored.',
+  },
+  {
+    phase: 'OFFSEASON_POST_SB',
+    timing: 'Mid February (Post-Super Bowl)',
+    title: 'Free Agency Begins Immediately',
+    detail: 'Right after the Super Bowl, expiring contracts hit Free Agency, retirements process, and 5-year Hall of Fame ballots open.',
+  },
+  {
+    phase: 'COMBINE_MID_MARCH',
+    timing: 'March (Indianapolis)',
+    title: 'NFL Scouting Combine',
+    detail: 'Top draft prospects run the 40-yard dash, bench press, and agility drills.',
+  },
+  {
+    phase: 'DRAFT_LATE_APRIL',
+    timing: 'Late April (Rotating Cities)',
+    title: '7-Round NFL Draft',
+    detail: 'Hosted in a different NFL city every spring. Draft rookie classes to 4-year contracts.',
+  },
+  {
+    phase: 'TRAINING_CAMP_JULY',
+    timing: 'June 1 Fiscal Year · July Camp',
+    title: 'July Training Camp',
+    detail: 'June 1 resets the league salary cap and debuts expansion teams; Training Camp opens in July.',
+  },
+  {
+    phase: 'PRESEASON',
+    timing: 'August (4-Week Exhibition)',
+    title: '4-Week Exhibition (3 Games + Week 4 Bye)',
+    detail: 'Teams play 3 preseason exhibition games in Weeks 1–3, followed by a league-wide Week 4 Bye before Regular Season Kickoff.',
+  },
+];
+
+export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
+  teams,
+  seasonYear,
+  franchiseSeasonNumber,
+  currentWeek,
+  leaguePhase,
+  draftYear,
+  draftHostCity,
+  draftHostVenue,
+  pendingExpansions,
+  halftimeShow,
+  halftimeHistory,
+  onUpdateHalftimeShow,
+  onUpdateDraftHost,
+  onAddExpansionNow,
+  onScheduleExpansion,
+  onActivateScheduledNow,
+  onCancelScheduled,
+  onReturnToFranchise,
+}) => {
+  const [subTab, setSubTab] = useState<OpsSubTab>('HALFTIME');
+  const [opsNotice, setOpsNotice] = useState<string | null>(null);
+
+  const handleRandomizeShow = () => {
+    const rolled = generateRandomHalftimeShow(seasonYear, false);
+    onUpdateHalftimeShow(rolled);
+    setOpsNotice(
+      `Rolled random star lineup: ${rolled.headliner} featuring ${rolled.guestStars.join(' & ')} (${rolled.stageTheme}).`
+    );
+  };
+
+  const handleLockShow = () => {
+    const lockedConfig: HalftimeShowConfig = { ...halftimeShow, locked: true };
+    onUpdateHalftimeShow(lockedConfig);
+    setOpsNotice(
+      `Locked in Super Bowl Halftime Show for ${seasonYear}: ${lockedConfig.headliner} with ${lockedConfig.guestStars.join(' & ')}!`
+    );
+  };
+
+  const seasonPct = Math.min(100, Math.round((franchiseSeasonNumber / MAX_FRANCHISE_SEASONS) * 100));
+
+  return (
+    <div className="space-y-6">
+      {/* NFL Operations Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-semibold text-amber-400">
+            NFL COMMISSIONER OFFICE · LEAGUE-WIDE OPERATIONS
+          </div>
+          <h1 className="font-display font-extrabold text-3xl text-white tracking-tight mt-0.5">
+            NFL Operations Center
+          </h1>
+          <p className="text-sm text-slate-400 mt-0.5">
+            Independent from single-club Franchise Mode: produce the Super Bowl Halftime Show with random stars, commission Expansion franchises, and oversee the 100-season calendar.
+          </p>
+        </div>
+
+        <button
+          onClick={onReturnToFranchise}
+          className="px-4 py-2 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-white/15 text-xs font-semibold text-white whitespace-nowrap"
+        >
+          ← Back to Franchise Mode
+        </button>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#131A26] border border-white/10 w-fit">
+        <button
+          onClick={() => setSubTab('HALFTIME')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            subTab === 'HALFTIME' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Mic2 className="w-3.5 h-3.5" />
+          Super Bowl Halftime Show
+        </button>
+        <button
+          onClick={() => setSubTab('EXPANSION')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            subTab === 'EXPANSION' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Globe2 className="w-3.5 h-3.5" />
+          Expansion Commission ({teams.length} Teams)
+        </button>
+        <button
+          onClick={() => setSubTab('CALENDAR')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            subTab === 'CALENDAR' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5" />
+          League Calendar &amp; 100-Season Roadmap
+        </button>
+      </div>
+
+      {opsNotice && (
+        <div className="rounded-lg bg-emerald-950/40 border border-emerald-500/35 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-200">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{opsNotice}</span>
+          </div>
+          <button onClick={() => setOpsNotice(null)} className="text-emerald-300 hover:text-white">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* TAB 1: SUPER BOWL HALFTIME SHOW PRODUCER */}
+      {subTab === 'HALFTIME' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Producer Card */}
+            <div className="lg:col-span-7 rounded-xl bg-[#131A26] border border-white/10 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+                <div>
+                  <div className="text-xs text-amber-400 font-semibold">
+                    {seasonYear} SUPER BOWL BROADCAST SPECTACLE
+                  </div>
+                  <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                    Pick Halftime Show &amp; Random Stars
+                  </h2>
+                </div>
+
+                <button
+                  onClick={handleRandomizeShow}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  Randomize Stars
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Headlining Superstar</label>
+                  <select
+                    value={halftimeShow.headliner}
+                    onChange={(e) => {
+                      const star = HALFTIME_STAR_POOL.find((s) => s.name === e.target.value);
+                      onUpdateHalftimeShow({
+                        ...halftimeShow,
+                        headliner: e.target.value,
+                        headlinerGenre: star?.genre ?? halftimeShow.headlinerGenre,
+                        locked: false,
+                      });
+                    }}
+                    className="w-full rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-sm text-white"
+                  >
+                    {HALFTIME_STAR_POOL.map((star) => (
+                      <option key={star.name} value={star.name}>
+                        {star.name} ({star.genre} · Pop {star.popularity})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Stage &amp; Visual Production</label>
+                  <select
+                    value={halftimeShow.stageTheme}
+                    onChange={(e) =>
+                      onUpdateHalftimeShow({
+                        ...halftimeShow,
+                        stageTheme: e.target.value,
+                        locked: false,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-sm text-white"
+                  >
+                    {HALFTIME_STAGE_THEMES.map((theme) => (
+                      <option key={theme} value={theme}>
+                        {theme}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Surprise Guest Star #1</label>
+                  <select
+                    value={halftimeShow.guestStars[0] ?? HALFTIME_STAR_POOL[1].name}
+                    onChange={(e) =>
+                      onUpdateHalftimeShow({
+                        ...halftimeShow,
+                        guestStars: [e.target.value, halftimeShow.guestStars[1] ?? HALFTIME_STAR_POOL[2].name],
+                        locked: false,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-sm text-white"
+                  >
+                    {HALFTIME_STAR_POOL.filter((s) => s.name !== halftimeShow.headliner).map((star) => (
+                      <option key={star.name} value={star.name}>
+                        {star.name} ({star.genre})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1.5">Surprise Guest Star #2</label>
+                  <select
+                    value={halftimeShow.guestStars[1] ?? HALFTIME_STAR_POOL[2].name}
+                    onChange={(e) =>
+                      onUpdateHalftimeShow({
+                        ...halftimeShow,
+                        guestStars: [halftimeShow.guestStars[0] ?? HALFTIME_STAR_POOL[1].name, e.target.value],
+                        locked: false,
+                      })
+                    }
+                    className="w-full rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-sm text-white"
+                  >
+                    {HALFTIME_STAR_POOL.filter(
+                      (s) => s.name !== halftimeShow.headliner && s.name !== halftimeShow.guestStars[0]
+                    ).map((star) => (
+                      <option key={star.name} value={star.name}>
+                        {star.name} ({star.genre})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-slate-400">
+                  {halftimeShow.locked
+                    ? 'Official Super Bowl Halftime lineup is locked in for this season.'
+                    : 'Roll random stars or hand-pick artists, then lock in your Halftime lineup.'}
+                </div>
+                <button
+                  onClick={handleLockShow}
+                  className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-bold transition-colors ${
+                    halftimeShow.locked
+                      ? 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-300'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  {halftimeShow.locked ? 'Halftime Lineup Locked' : 'Lock In Halftime Show'}
+                </button>
+              </div>
+            </div>
+
+            {/* Live Broadcast Preview */}
+            <div className="lg:col-span-5 rounded-xl bg-[#0E141E] border border-amber-500/30 p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-amber-400 font-semibold flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    HALFTIME MARQUEE PREVIEW
+                  </span>
+                  <span className="font-mono-tabular text-slate-400">Super Bowl {seasonYear}</span>
+                </div>
+
+                <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+                  <div className="text-xs text-slate-400">HEADLINING LIVE AT MIDFIELD</div>
+                  <div className="font-display font-extrabold text-3xl text-white">
+                    {halftimeShow.headliner}
+                  </div>
+                  <div className="text-xs text-amber-400 font-medium">
+                    {halftimeShow.headlinerGenre} · Featuring {halftimeShow.guestStars.join(' & ')}
+                  </div>
+                  <div className="text-xs text-slate-300 pt-2 border-t border-white/10">
+                    Stage Production: <span className="text-white font-medium">{halftimeShow.stageTheme}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg bg-[#131A26] border border-white/10 p-3">
+                  <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                    <Tv className="w-3.5 h-3.5 text-sky-400" />
+                    Projected Viewers
+                  </div>
+                  <div className="font-display font-extrabold text-2xl text-white mt-1 tabular-nums">
+                    {halftimeShow.projectedViewersM}M
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#131A26] border border-white/10 p-3">
+                  <div className="text-[11px] text-slate-400">League Fan Boost</div>
+                  <div className="font-display font-extrabold text-2xl text-emerald-400 mt-1 tabular-nums">
+                    +{halftimeShow.ratingBoost}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {halftimeHistory.length > 0 && (
+            <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+              <h3 className="font-display font-bold text-xl text-white">Past Super Bowl Halftime Shows</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {halftimeHistory.slice(0, 12).map((h) => (
+                  <div key={h.seasonYear} className="rounded-lg bg-[#0B0F17] border border-white/10 p-3 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-tabular font-bold text-amber-400">{h.seasonYear} Super Bowl</span>
+                      <span className="font-mono-tabular text-slate-400">{h.projectedViewersM}M Viewers</span>
+                    </div>
+                    <div className="font-semibold text-white text-sm">{h.headliner}</div>
+                    <div className="text-slate-400">Guests: {h.guestStars.join(', ')}</div>
+                    <div className="text-slate-500">{h.stageTheme}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: EXPANSION COMMISSION */}
+      {subTab === 'EXPANSION' && (
+        <ExpansionHubView
+          teams={teams}
+          seasonYear={seasonYear}
+          currentWeek={currentWeek}
+          pendingExpansions={pendingExpansions}
+          onAddExpansionNow={onAddExpansionNow}
+          onScheduleExpansion={onScheduleExpansion}
+          onActivateScheduledNow={onActivateScheduledNow}
+          onCancelScheduled={onCancelScheduled}
+        />
+      )}
+
+      {/* TAB 3: LEAGUE CALENDAR & 100-SEASON ROADMAP */}
+      {subTab === 'CALENDAR' && (
+        <div className="space-y-5">
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs text-amber-400 font-semibold">100-SEASON FRANCHISE HORIZON</div>
+                <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                  Season {franchiseSeasonNumber} of {MAX_FRANCHISE_SEASONS} ({seasonYear}–{seasonYear + 1})
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Active Calendar Window: <strong className="text-white">{LEAGUE_PHASE_META[leaguePhase].calendarWindow}</strong> —{' '}
+                  {LEAGUE_PHASE_META[leaguePhase].label}
+                </p>
+              </div>
+              <div className="text-right font-mono-tabular">
+                <div className="text-xs text-slate-400">Dynasty Completion</div>
+                <div className="font-display font-extrabold text-2xl text-emerald-400">{seasonPct}%</div>
+              </div>
+            </div>
+
+            <div className="h-3 rounded-full bg-[#0B0F17] border border-white/10 overflow-hidden">
+              <div
+                className="h-full bg-amber-500 transition-all"
+                style={{ width: `${Math.max(2, seasonPct)}%` }}
+              />
+            </div>
+          </div>
+
+          {/* NFL Draft Host City Commissioner Selection */}
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" />
+                {draftYear} NFL DRAFT HOST SITE (ROTATES ANNUALLY)
+              </div>
+              <div className="font-display font-bold text-2xl text-white mt-0.5">
+                {draftHostCity}
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">{draftHostVenue}</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={draftHostCity}
+                onChange={(e) => {
+                  const found = NFL_DRAFT_HOST_CITIES.find((c) => c.city === e.target.value);
+                  if (found) onUpdateDraftHost(found.city, found.venue);
+                }}
+                className="rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-xs text-white"
+              >
+                {NFL_DRAFT_HOST_CITIES.map((c) => (
+                  <option key={c.city} value={c.city}>
+                    {c.city} — {c.venue}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => {
+                  const next = pickNextDraftHost(draftHostCity, draftYear + Math.floor(Math.random() * 10));
+                  onUpdateDraftHost(next.city, next.venue);
+                  setOpsNotice(`Assigned ${draftYear} NFL Draft host city to ${next.city} (${next.venue}).`);
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                Rotate Host City
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {CALENDAR_MILESTONES.map((m, idx) => {
+              const isActive = m.phase === leaguePhase;
+              return (
+                <div
+                  key={m.phase}
+                  className={`rounded-xl p-5 border space-y-2 ${
+                    isActive
+                      ? 'bg-[#182232] border-amber-400'
+                      : 'bg-[#131A26] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono-tabular text-amber-400 font-semibold">
+                      0{idx + 1}. {m.timing}
+                    </span>
+                    {isActive && (
+                      <span className="text-[11px] font-bold text-emerald-400">ACTIVE PHASE</span>
+                    )}
+                  </div>
+                  <div className="font-display font-bold text-lg text-white">{m.title}</div>
+                  <p className="text-xs text-slate-400 leading-relaxed">{m.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

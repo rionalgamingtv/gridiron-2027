@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Bookmark, CheckCircle2, Eye, FastForward, Play, Sparkles, Timer } from 'lucide-react';
+import { Award, Bookmark, CheckCircle2, Eye, FastForward, MapPin, Play, Sparkles, Timer } from 'lucide-react';
 import { DraftPick, DraftProspect, Player, Position, Team } from '../types/nfl';
 import { computeDraftOrder } from '../utils/franchiseEngine';
 
@@ -8,6 +8,8 @@ interface CombineDraftViewProps {
   players: Player[];
   userTeam: Team;
   draftYear: number;
+  draftHostCity: string;
+  draftHostVenue: string;
   prospects: DraftProspect[];
   draftPicks: DraftPick[];
   scoutingPoints: number;
@@ -32,6 +34,8 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
   teams,
   userTeam,
   draftYear,
+  draftHostCity,
+  draftHostVenue,
   prospects,
   draftPicks,
   scoutingPoints,
@@ -147,11 +151,15 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
       {/* HEADER */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
+          <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold mb-1">
+            <MapPin className="w-3.5 h-3.5" />
+            <span>{draftYear} NFL Draft Host City: {draftHostCity} · {draftHostVenue}</span>
+          </div>
           <h1 className="font-display font-extrabold text-3xl text-white tracking-tight">
             {draftYear} NFL Scouting Combine &amp; NFL Draft
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Evaluate prospect 40-yard times and athletic drills at the Combine, run private workouts, and draft your future franchise stars.
+            March Combine in Indianapolis followed by the Late-April NFL Draft live from {draftHostCity}.
           </p>
         </div>
 
@@ -250,7 +258,9 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
           {!draftActive ? (
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="text-xs text-amber-400 font-semibold">READY TO BEGIN</div>
+                <div className="text-xs text-amber-400 font-semibold">
+                  HOSTED LIVE IN {draftHostCity.toUpperCase()} · {draftHostVenue.toUpperCase()}
+                </div>
                 <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
                   Start the {draftYear} 7-Round NFL Draft
                 </h2>
@@ -273,7 +283,7 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
                   className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  Launch NFL Draft
+                  Launch {draftHostCity.split(',')[0]} Draft
                 </button>
               </div>
             </div>
@@ -282,7 +292,9 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />
                 <div>
-                  <div className="text-xs text-emerald-400 font-semibold">{draftYear} NFL DRAFT COMPLETE</div>
+                  <div className="text-xs text-emerald-400 font-semibold">
+                    {draftYear} NFL DRAFT IN {draftHostCity.toUpperCase()} COMPLETE
+                  </div>
                   <h2 className="font-display font-extrabold text-2xl text-white">
                     All {orderedPicks.length} Draft Picks Signed to 4-Year Rookie Deals
                   </h2>
@@ -293,7 +305,7 @@ export const CombineDraftView: React.FC<CombineDraftViewProps> = ({
                 className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
               >
                 <Sparkles className="w-4 h-4" />
-                Advance to {draftYear + 1} Draft Class
+                Lock Draft &amp; Advance to July Training Camp →
               </button>
             </div>
           ) : currentPick && onTheClockTeam ? (

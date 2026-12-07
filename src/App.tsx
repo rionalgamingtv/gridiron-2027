@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Monitor, Play, RefreshCw, ShieldAlert, Trophy, Users } from 'lucide-react';
+import { Award, Calendar, Mic2, Monitor, Play, RefreshCw, ShieldAlert, Trophy, Users } from 'lucide-react';
 import { CombineDraftView } from './components/CombineDraftView';
-import { ExpansionHubView } from './components/ExpansionHubView';
 import { FreeAgencyView } from './components/FreeAgencyView';
 import { GameStatsView } from './components/GameStatsView';
+import { HallOfFameView } from './components/HallOfFameView';
 import { LeaguePlayoffsView } from './components/LeaguePlayoffsView';
 import { LiveGameCanvas } from './components/LiveGameCanvas';
+import { NflOperationsView } from './components/NflOperationsView';
 import { OwnerModeView } from './components/OwnerModeView';
 import { PracticeHubView, PracticeType } from './components/PracticeHubView';
 import { RosterCapView } from './components/RosterCapView';
@@ -25,11 +26,15 @@ import {
   DraftPick,
   DraftProspect,
   GameResultPayload,
+  HalftimeShowConfig,
+  LeaguePhase,
   NewsItem,
   PendingExpansion,
   Player,
   Position,
+  ProBowlSeasonRecord,
   RelocationCity,
+  RetiredPlayer,
   SavedLiveGameState,
   ScheduledGame,
   StadiumStyle,
@@ -37,37 +42,73 @@ import {
   Team,
 } from './types/nfl';
 import {
+  LEAGUE_PHASE_META,
+  MAX_FRANCHISE_SEASONS,
   appendGamesForExpansionMidSeason,
   buildExpansionTeamAndRoster,
   buildRookieFromProspect,
   calculateTeamPayroll,
+  canActivateFromInjuredReserve,
+  canMoveToInjuredReserve,
+  computeLeagueTeamRankings,
   ensureDraftPicks,
+  foldSeasonAndProcessRetirements,
   generateDraftClass,
   generateNextPlayoffRound,
+  generatePreseasonSchedule,
+  generateRandomHalftimeShow,
   generateSeasonSchedule,
   generateWildCardGames,
   getTeamRatings,
+  isPlayerUnavailable,
   pickBestProspectForCpu,
+  pickNextDraftHost,
+  processWeeklyInjuries,
   processWeeklySuspensions,
+  resetPlayerSeasonStats,
+  rollMatchupInjury,
+  selectProBowlClass,
   simulateCpuGame,
 } from './utils/franchiseEngine';
 
-type NavTab = 'GAMEDAY' | 'PRACTICE' | 'STATS' | 'ROSTER' | 'TRADES' | 'FREE_AGENCY' | 'DRAFT' | 'OWNER' | 'EXPANSION' | 'LEAGUE';
+type AppMode = 'FRANCHISE' | 'OPERATIONS';
+type FranchiseTab =
+  | 'GAMEDAY'
+  | 'PRACTICE'
+  | 'STATS'
+  | 'STANDINGS'
+  | 'ROSTER'
+  | 'TRADES'
+  | 'FREE_AGENCY'
+  | 'DRAFT'
+  | 'HOF'
+  | 'OWNER';
 
 interface FranchiseSaveState {
   seasonYear: number;
+  franchiseSeasonNumber: number;
   currentWeek: number;
+  preseasonWeek: number; // 1-3 exhibition games, 4 = league-wide Bye Week
+  preseasonSchedule: ScheduledGame[];
+  leaguePhase: LeaguePhase;
   userTeamId: string;
   difficulty: Difficulty;
   teams: Team[];
   players: Player[];
+  retiredPlayers: RetiredPlayer[];
+  proBowlBySeason: ProBowlSeasonRecord[];
+  lastOffseasonProcessedYear: number;
   schedule: ScheduledGame[];
   news: NewsItem[];
   champions: ChampionRecord[];
   pendingExpansions: PendingExpansion[];
+  halftimeShow: HalftimeShowConfig;
+  halftimeHistory: HalftimeShowConfig[];
   pausedGame?: SavedLiveGameState | null;
   activeGameId?: string | null;
   draftYear: number;
+  draftHostCity: string;
+  draftHostVenue: string;
   draftPicks: DraftPick[];
   prospects: DraftProspect[];
   scoutingPoints: number;
@@ -84,14 +125,22 @@ function createFreshFranchise(selectedTeamId = 'kc'): FranchiseSaveState {
   const allPlayers = [...players, ...INITIAL_FREE_AGENTS];
   const schedule = generateSeasonSchedule(teams);
   const draftYear = 2027;
+  const host = pickNextDraftHost(undefined, draftYear);
 
   return {
     seasonYear: 2026,
+    franchiseSeasonNumber: 1,
     currentWeek: 1,
+    preseasonWeek: 1,
+    preseasonSchedule: [],
+    leaguePhase: 'REGULAR_SEASON',
     userTeamId: selectedTeamId,
     difficulty: 'ALL_MADDEN',
     teams,
     players: allPlayers,
+    retiredPlayers: [],
+    proBowlBySeason: [],
+    lastOffseasonProcessedYear: 0,
     schedule,
     news: [
       {
@@ -100,14 +149,18 @@ function createFreshFranchise(selectedTeamId = 'kc'): FranchiseSaveState {
         category: 'GAME',
         headline: '2026–2027 NFL Season Kickoff & $301.2M Salary Cap Active',
         detail:
-          'All 32 franchises are locked in with 2026–2027 rosters. Owner Mode, Trades, Combine & Draft, Free Agency, and All-Madden Visual Gameplay are ready.',
+          'All 32 franchises are ready for a continuous 100-season dynasty: Post-Super Bowl Free Agency, March Combine, Rotating-City NFL Draft, July Training Camp, 4-Week Preseason (3 Games + Week 4 Bye), and Annual Pro Bowl Honors.',
       },
     ],
     champions: [],
     pendingExpansions: [],
+    halftimeShow: generateRandomHalftimeShow(2026, false),
+    halftimeHistory: [],
     pausedGame: null,
     activeGameId: null,
     draftYear,
+    draftHostCity: host.city,
+    draftHostVenue: host.venue,
     draftPicks: ensureDraftPicks(teams, [], draftYear),
     prospects: generateDraftClass(draftYear, Math.max(260, teams.length * 7 + 36)),
     scoutingPoints: 15,
@@ -126,12 +179,27 @@ export default function App() {
         if (parsed && parsed.teams?.length >= 32 && parsed.players?.length > 400) {
           const dYear = parsed.draftYear ?? parsed.seasonYear + 1;
           const neededProspects = Math.max(260, parsed.teams.length * 7 + 36);
+          const sYear = parsed.seasonYear ?? 2026;
+          const fallbackHost = pickNextDraftHost(undefined, dYear);
           return {
             ...parsed,
+            schedule: (parsed.schedule ?? []).filter((g) => !g.id.startsWith('exh_')),
+            franchiseSeasonNumber: parsed.franchiseSeasonNumber ?? Math.max(1, sYear - 2025),
+            preseasonWeek: parsed.preseasonWeek ?? 1,
+            preseasonSchedule: parsed.preseasonSchedule ?? [],
+            leaguePhase:
+              parsed.leaguePhase ?? (parsed.currentWeek >= 19 ? 'PLAYOFFS' : 'REGULAR_SEASON'),
+            retiredPlayers: parsed.retiredPlayers ?? [],
+            proBowlBySeason: parsed.proBowlBySeason ?? [],
+            lastOffseasonProcessedYear: parsed.lastOffseasonProcessedYear ?? 0,
+            halftimeShow: parsed.halftimeShow ?? generateRandomHalftimeShow(sYear, false),
+            halftimeHistory: parsed.halftimeHistory ?? [],
             pendingExpansions: parsed.pendingExpansions ?? [],
             pausedGame: parsed.pausedGame ?? null,
             activeGameId: parsed.activeGameId ?? null,
             draftYear: dYear,
+            draftHostCity: parsed.draftHostCity ?? fallbackHost.city,
+            draftHostVenue: parsed.draftHostVenue ?? fallbackHost.venue,
             draftPicks: ensureDraftPicks(parsed.teams, parsed.draftPicks ?? [], dYear),
             prospects:
               parsed.prospects &&
@@ -163,7 +231,8 @@ export default function App() {
   const pausedGameRef = useRef<SavedLiveGameState | null>(pausedGame);
   pausedGameRef.current = pausedGame;
 
-  const [activeTab, setActiveTab] = useState<NavTab>('GAMEDAY');
+  const [appMode, setAppMode] = useState<AppMode>('FRANCHISE');
+  const [activeTab, setActiveTab] = useState<FranchiseTab>('GAMEDAY');
   const [activeGameId, setActiveGameIdState] = useState<string | null>(() => state.activeGameId ?? null);
   const [resumePromptPending, setResumePromptPending] = useState<boolean>(() =>
     Boolean(state.activeGameId && pausedGame?.gameId === state.activeGameId)
@@ -240,24 +309,57 @@ export default function App() {
     [userTeam, state.players]
   );
 
+  const leagueRankMap = useMemo(() => {
+    const map = new Map<string, { offRank: number; defRank: number; ovrRank: number }>();
+    computeLeagueTeamRankings(state.teams, state.players, state.schedule).forEach((r) => {
+      map.set(r.team.id, { offRank: r.offRank, defRank: r.defRank, ovrRank: r.ovrRank });
+    });
+    return map;
+  }, [state.teams, state.players, state.schedule]);
+
   const userNextGame = useMemo(() => {
+    if (state.leaguePhase === 'PRESEASON') {
+      if (state.preseasonWeek > 3) return undefined;
+      return state.preseasonSchedule.find(
+        (g) =>
+          g.week === state.preseasonWeek &&
+          !g.played &&
+          (g.homeTeamId === userTeam.id || g.awayTeamId === userTeam.id)
+      );
+    }
+    if (state.leaguePhase !== 'REGULAR_SEASON' && state.leaguePhase !== 'PLAYOFFS') {
+      return undefined;
+    }
     return state.schedule.find(
       (g) =>
         g.week === state.currentWeek &&
         !g.played &&
         (g.homeTeamId === userTeam.id || g.awayTeamId === userTeam.id)
     );
-  }, [state.schedule, state.currentWeek, userTeam.id]);
+  }, [state.leaguePhase, state.preseasonWeek, state.preseasonSchedule, state.schedule, state.currentWeek, userTeam.id]);
 
-  const activeGame = useMemo(
-    () => (activeGameId ? state.schedule.find((g) => g.id === activeGameId) ?? null : null),
-    [activeGameId, state.schedule]
-  );
+  const activeGame = useMemo(() => {
+    if (!activeGameId) return null;
+    return (
+      state.schedule.find((g) => g.id === activeGameId) ??
+      state.preseasonSchedule.find((g) => g.id === activeGameId) ??
+      null
+    );
+  }, [activeGameId, state.schedule, state.preseasonSchedule]);
 
   const userSuspendedCount = useMemo(
     () => state.players.filter((p) => p.teamId === userTeam.id && p.suspensionWeeks > 0).length,
     [state.players, userTeam.id]
   );
+
+  const userMedicalSummary = useMemo(() => {
+    const mine = state.players.filter((p) => p.teamId === userTeam.id);
+    const injuredOut = mine.filter((p) => (p.injuryWeeks ?? 0) > 0 && !p.onInjuredReserve).length;
+    const onIR = mine.filter((p) => Boolean(p.onInjuredReserve)).length;
+    const irEligible = mine.filter((p) => canMoveToInjuredReserve(p)).length;
+    const irReady = mine.filter((p) => canActivateFromInjuredReserve(p)).length;
+    return { injuredOut, onIR, irEligible, irReady };
+  }, [state.players, userTeam.id]);
 
   // Commit a completed game result (from Live Canvas OR CPU Sim)
   const applyGameResult = useCallback(
@@ -273,8 +375,53 @@ export default function App() {
       skipSeasonStatMerge = false
     ) => {
       setState((prev) => {
-        const game = prev.schedule.find((g) => g.id === gameId);
+        const game =
+          prev.schedule.find((g) => g.id === gameId) ??
+          prev.preseasonSchedule.find((g) => g.id === gameId);
         if (!game || game.played) return prev;
+
+        // Preseason Exhibition game: save box score & winner cleanly without touching Regular Season standings or stats!
+        if (game.isPreseason) {
+          const updatedPreseason = prev.preseasonSchedule.map((g) =>
+            g.id === gameId
+              ? {
+                  ...g,
+                  played: true,
+                  homeScore,
+                  awayScore,
+                  quarterScores,
+                  overtime,
+                  boxScore: boxScore ?? g.boxScore,
+                  mvpName: mvpName ?? g.mvpName,
+                  mvpLine: mvpLine ?? g.mvpLine,
+                }
+              : g
+          );
+          let nextPlayers = prev.players;
+          let nextNews = prev.news;
+          if (!skipSeasonStatMerge && Math.random() < 0.06) {
+            const rolled = rollMatchupInjury({
+              players: nextPlayers,
+              teams: prev.teams,
+              homeTeamId: game.homeTeamId,
+              awayTeamId: game.awayTeamId,
+              week: game.week,
+              userTeamId: prev.userTeamId,
+              autoCpuIR: true,
+            });
+            if (rolled.injuredPlayer) {
+              nextPlayers = rolled.players;
+              if (rolled.news) nextNews = [rolled.news, ...nextNews].slice(0, 60);
+            }
+          }
+          return {
+            ...prev,
+            players: nextPlayers,
+            news: nextNews,
+            preseasonSchedule: updatedPreseason,
+            pausedGame: null,
+          };
+        }
 
         const updatedSchedule = prev.schedule.map((g) =>
           g.id === gameId
@@ -353,13 +500,44 @@ export default function App() {
           });
         }
 
-        // Check if Super Bowl LXI just finished!
-        let nextChampions = prev.champions;
+        // Check if live game triggered an in-game injury
         let nextNews = prev.news;
+        if (!skipSeasonStatMerge && Math.random() < 0.09) {
+          const rolled = rollMatchupInjury({
+            players: updatedPlayers,
+            teams: updatedTeams,
+            homeTeamId: game.homeTeamId,
+            awayTeamId: game.awayTeamId,
+            week: game.week,
+            userTeamId: prev.userTeamId,
+            autoCpuIR: true,
+          });
+          if (rolled.injuredPlayer) {
+            updatedPlayers = rolled.players;
+            if (rolled.news) {
+              nextNews = [rolled.news, ...nextNews].slice(0, 60);
+            }
+          }
+        }
+
+        // Check if Super Bowl just finished -> Post-Super Bowl Free Agency Begins Immediately!
+        let nextChampions = prev.champions;
+        let nextPhase = prev.leaguePhase;
+        let nextHalftimeHistory = prev.halftimeHistory;
+        let nextRetired = prev.retiredPlayers;
+        let nextProBowlBySeason = prev.proBowlBySeason;
+        let nextProcessedYear = prev.lastOffseasonProcessedYear;
+
         if (game.week === 22) {
           const winnerId = homeScore >= awayScore ? game.homeTeamId : game.awayTeamId;
           const loserId = winnerId === game.homeTeamId ? game.awayTeamId : game.homeTeamId;
           const winTeam = updatedTeams.find((t) => t.id === winnerId)!;
+          nextPhase = 'OFFSEASON_POST_SB';
+          const lockedShow: HalftimeShowConfig = { ...prev.halftimeShow, locked: true };
+          nextHalftimeHistory = [
+            lockedShow,
+            ...prev.halftimeHistory.filter((h) => h.seasonYear !== prev.seasonYear),
+          ].slice(0, 100);
           nextChampions = [
             {
               seasonYear: prev.seasonYear,
@@ -368,29 +546,77 @@ export default function App() {
               winnerScore: Math.max(homeScore, awayScore),
               loserScore: Math.min(homeScore, awayScore),
               mvpName: mvpName ?? 'Championship MVP',
-              mvpStats: mvpLine ?? 'Super Bowl LXI',
+              mvpStats: mvpLine ?? `Super Bowl ${prev.seasonYear}`,
             },
             ...prev.champions,
           ];
+
+          // Ensure Pro Bowl selections exist (game retired, players honored)
+          let seasonProBowl = nextProBowlBySeason.find((r) => r.seasonYear === prev.seasonYear);
+          const extraNews: NewsItem[] = [];
+          if (!seasonProBowl) {
+            const picked = selectProBowlClass(updatedTeams, updatedPlayers, prev.seasonYear);
+            seasonProBowl = { seasonYear: prev.seasonYear, selections: picked };
+            nextProBowlBySeason = [seasonProBowl, ...nextProBowlBySeason].slice(0, 30);
+            extraNews.push({
+              id: `news_probowl_${prev.seasonYear}`,
+              week: 22,
+              category: 'GAME',
+              headline: `${prev.seasonYear} Pro Bowl Selections Named (Pro Bowl Game Retired)`,
+              detail: `${picked.length} AFC & NFC standouts honored in Standings & Playoffs -> Pro Bowl Honors.`,
+            });
+          }
+
+          // Process retirements, HOF 5-yr eligibility, and expiring contracts into Free Agency once per season
+          if (nextProcessedYear < prev.seasonYear) {
+            const rollover = foldSeasonAndProcessRetirements({
+              players: updatedPlayers,
+              teams: updatedTeams,
+              retiredPlayers: nextRetired,
+              seasonYear: prev.seasonYear,
+              championTeamId: winnerId,
+              proBowlPlayerIds: seasonProBowl.selections.map((s) => s.playerId),
+              releaseExpiringContracts: true,
+              keepSeasonStats: true,
+            });
+            updatedPlayers = rollover.players;
+            nextRetired = rollover.retiredPlayers;
+            nextProcessedYear = prev.seasonYear;
+            extraNews.push(...rollover.news);
+          }
+
           nextNews = ([
             {
               id: `news_sb_${prev.seasonYear}`,
               week: 22,
               category: 'PLAYOFFS',
-              headline: `${winTeam.city} ${winTeam.name} Win Super Bowl LXI!`,
-              detail: `Final Score: ${Math.max(homeScore, awayScore)}–${Math.min(homeScore, awayScore)}. MVP: ${mvpName ?? 'Team Captain'}.`,
+              headline: `${winTeam.city} ${winTeam.name} Win Super Bowl ${prev.seasonYear}!`,
+              detail: `Final Score: ${Math.max(homeScore, awayScore)}–${Math.min(homeScore, awayScore)}. Free Agency is now open!`,
               teamId: winnerId,
             } satisfies NewsItem,
+            {
+              id: `news_sb_halftime_${prev.seasonYear}`,
+              week: 22,
+              category: 'OPERATIONS',
+              headline: `Super Bowl ${prev.seasonYear} Halftime Show Stuns ${lockedShow.projectedViewersM}M Viewers`,
+              detail: `${lockedShow.headliner} headlined with ${lockedShow.guestStars.join(' & ')} (${lockedShow.stageTheme}).`,
+            } satisfies NewsItem,
+            ...extraNews,
             ...prev.news,
           ] as NewsItem[]).slice(0, 60);
         }
 
         return {
           ...prev,
+          leaguePhase: nextPhase,
           teams: updatedTeams,
           players: updatedPlayers,
+          retiredPlayers: nextRetired,
+          proBowlBySeason: nextProBowlBySeason,
+          lastOffseasonProcessedYear: nextProcessedYear,
           schedule: updatedSchedule,
           champions: nextChampions,
+          halftimeHistory: nextHalftimeHistory,
           news: nextNews,
           pausedGame: null,
         };
@@ -419,7 +645,11 @@ export default function App() {
   const handleSimSingleGame = (game: ScheduledGame) => {
     if (game.played) return;
     const sim = simulateCpuGame(game, state.teams, state.players, state.difficulty);
-    setState((prev) => ({ ...prev, players: sim.updatedPlayers }));
+    setState((prev) => ({
+      ...prev,
+      players: sim.updatedPlayers,
+      news: sim.injuryNews.length > 0 ? [...sim.injuryNews, ...prev.news].slice(0, 60) : prev.news,
+    }));
     applyGameResult(
       game.id,
       sim.homeScore,
@@ -441,11 +671,19 @@ export default function App() {
       let curSchedule = [...prev.schedule];
       let curNews = [...prev.news];
       let curChamps = [...prev.champions];
+      let curPhase = prev.leaguePhase;
+      let curHalftimeHistory = prev.halftimeHistory;
+      let curRetired = prev.retiredPlayers;
+      let curProBowlBySeason = prev.proBowlBySeason;
+      let curProcessedYear = prev.lastOffseasonProcessedYear;
 
       const weekGames = curSchedule.filter((g) => g.week === prev.currentWeek && !g.played);
       for (const g of weekGames) {
         const sim = simulateCpuGame(g, curTeams, curPlayers, prev.difficulty);
         curPlayers = sim.updatedPlayers;
+        if (sim.injuryNews.length > 0) {
+          curNews = [...sim.injuryNews, ...curNews];
+        }
         curSchedule = curSchedule.map((item) =>
           item.id === g.id
             ? {
@@ -485,6 +723,12 @@ export default function App() {
           const loserId = winnerId === g.homeTeamId ? g.awayTeamId : g.homeTeamId;
           const winT = curTeams.find((t) => t.id === winnerId)!;
           const qb = curPlayers.find((p) => p.teamId === winnerId && p.position === 'QB');
+          curPhase = 'OFFSEASON_POST_SB';
+          const lockedShow: HalftimeShowConfig = { ...prev.halftimeShow, locked: true };
+          curHalftimeHistory = [
+            lockedShow,
+            ...prev.halftimeHistory.filter((h) => h.seasonYear !== prev.seasonYear),
+          ].slice(0, 100);
           curChamps = [
             {
               seasonYear: prev.seasonYear,
@@ -493,47 +737,112 @@ export default function App() {
               winnerScore: Math.max(sim.homeScore, sim.awayScore),
               loserScore: Math.min(sim.homeScore, sim.awayScore),
               mvpName: qb?.name ?? winT.name,
-              mvpStats: 'Super Bowl LXI Champion',
+              mvpStats: `Super Bowl ${prev.seasonYear} Champion`,
             },
             ...curChamps,
           ];
+
+          // Ensure Pro Bowl Honors exist (game retired, players honored)
+          let seasonPb = curProBowlBySeason.find((r) => r.seasonYear === prev.seasonYear);
+          const extraNews: NewsItem[] = [];
+          if (!seasonPb) {
+            const picked = selectProBowlClass(curTeams, curPlayers, prev.seasonYear);
+            seasonPb = { seasonYear: prev.seasonYear, selections: picked };
+            curProBowlBySeason = [seasonPb, ...curProBowlBySeason].slice(0, 30);
+            extraNews.push({
+              id: `news_probowl_${prev.seasonYear}`,
+              week: 22,
+              category: 'GAME',
+              headline: `${prev.seasonYear} Pro Bowl Selections Named (Pro Bowl Game Retired)`,
+              detail: `${picked.length} AFC & NFC standouts honored in Standings & Playoffs -> Pro Bowl Honors.`,
+            });
+          }
+
+          if (curProcessedYear < prev.seasonYear) {
+            const rollover = foldSeasonAndProcessRetirements({
+              players: curPlayers,
+              teams: curTeams,
+              retiredPlayers: curRetired,
+              seasonYear: prev.seasonYear,
+              championTeamId: winnerId,
+              proBowlPlayerIds: seasonPb.selections.map((s) => s.playerId),
+              releaseExpiringContracts: true,
+              keepSeasonStats: true,
+            });
+            curPlayers = rollover.players;
+            curRetired = rollover.retiredPlayers;
+            curProcessedYear = prev.seasonYear;
+            extraNews.push(...rollover.news);
+          }
+
           curNews = [
             {
               id: `news_sb_sim_${prev.seasonYear}`,
               week: 22,
               category: 'PLAYOFFS',
-              headline: `${winT.city} ${winT.name} Capture Super Bowl LXI!`,
-              detail: `Defeated opponent ${Math.max(sim.homeScore, sim.awayScore)}–${Math.min(sim.homeScore, sim.awayScore)}.`,
+              headline: `${winT.city} ${winT.name} Capture Super Bowl ${prev.seasonYear}!`,
+              detail: `Defeated opponent ${Math.max(sim.homeScore, sim.awayScore)}–${Math.min(sim.homeScore, sim.awayScore)}. Free Agency begins now!`,
               teamId: winnerId,
             },
+            {
+              id: `news_sb_halftime_${prev.seasonYear}`,
+              week: 22,
+              category: 'OPERATIONS',
+              headline: `Super Bowl ${prev.seasonYear} Halftime Show: ${lockedShow.headliner} & ${lockedShow.guestStars.join(', ')}`,
+              detail: `${lockedShow.projectedViewersM}M viewers watched the ${lockedShow.stageTheme}.`,
+            },
+            ...extraNews,
             ...curNews,
           ];
         }
       }
 
-      // Weekly Suspension & Drug/Conduct Processing
+      // Weekly Suspension & Drug/Conduct Processing + League Injuries & IR
       const susp = processWeeklySuspensions(prev.currentWeek, curPlayers, curTeams);
       curPlayers = susp.players;
-      curNews = [...susp.news, ...curNews].slice(0, 60);
+      const inj = processWeeklyInjuries(prev.currentWeek, curPlayers, curTeams, prev.userTeamId, true);
+      curPlayers = inj.players;
+      curNews = [...inj.news, ...susp.news, ...curNews].slice(0, 60);
 
-      // Advance week & generate playoff rounds if ready
+      // Advance week & generate playoff rounds + Pro Bowl honors after Week 18
       let nextWeek = prev.currentWeek;
       if (prev.currentWeek < 22) {
         nextWeek = prev.currentWeek + 1;
-        if (nextWeek === 19 && !curSchedule.some((g) => g.week === 19)) {
-          const wc = generateWildCardGames(curTeams);
-          curSchedule = [...curSchedule, ...wc];
-          curNews = [
-            {
-              id: `news_po_wc_${prev.seasonYear}`,
-              week: 19,
-              category: 'PLAYOFFS',
-              headline: 'NFL Playoff Bracket Locked — Wild Card Weekend Set!',
-              detail: '14 teams advance to the postseason. Top seeds earn a first-round bye.',
-            },
-            ...curNews,
-          ];
+        if (nextWeek === 19) {
+          curPhase = 'PLAYOFFS';
+          if (!curProBowlBySeason.some((r) => r.seasonYear === prev.seasonYear)) {
+            const pbSelections = selectProBowlClass(curTeams, curPlayers, prev.seasonYear);
+            curProBowlBySeason = [
+              { seasonYear: prev.seasonYear, selections: pbSelections },
+              ...curProBowlBySeason,
+            ].slice(0, 30);
+            curNews = [
+              {
+                id: `news_probowl_w19_${prev.seasonYear}`,
+                week: 19,
+                category: 'GAME',
+                headline: `${prev.seasonYear} Pro Bowl Players Selected (Pro Bowl Game Retired)`,
+                detail: `${pbSelections.length} AFC & NFC standouts named to the Pro Bowl roster. View or customize picks in Standings & Playoffs.`,
+              },
+              ...curNews,
+            ];
+          }
+          if (!curSchedule.some((g) => g.week === 19)) {
+            const wc = generateWildCardGames(curTeams);
+            curSchedule = [...curSchedule, ...wc];
+            curNews = [
+              {
+                id: `news_po_wc_${prev.seasonYear}`,
+                week: 19,
+                category: 'PLAYOFFS',
+                headline: 'NFL Playoff Bracket Locked — Wild Card Weekend Set!',
+                detail: '14 teams advance to the postseason. Top seeds earn a first-round bye.',
+              },
+              ...curNews,
+            ];
+          }
         } else if (nextWeek >= 20 && nextWeek <= 22 && !curSchedule.some((g) => g.week === nextWeek)) {
+          curPhase = 'PLAYOFFS';
           const nextGames = generateNextPlayoffRound(nextWeek, curTeams, curSchedule);
           curSchedule = [...curSchedule, ...nextGames];
         }
@@ -547,21 +856,145 @@ export default function App() {
       return {
         ...prev,
         currentWeek: nextWeek,
+        leaguePhase: curPhase,
         teams: curTeams,
         players: curPlayers,
+        retiredPlayers: curRetired,
+        proBowlBySeason: curProBowlBySeason,
+        lastOffseasonProcessedYear: curProcessedYear,
         schedule: curSchedule,
         news: curNews.slice(0, 60),
         champions: curChamps,
+        halftimeHistory: curHalftimeHistory,
         pausedGame: null,
       };
     });
   };
 
-  // Start Next Season after Super Bowl (and debut any scheduled Expansion Teams!)
-  const handleStartNewSeason = () => {
+  // Phase 1 -> Phase 2: Free Agency Opens -> March NFL Scouting Combine
+  const handleAdvanceToMidMarchCombine = () => {
+    setState((prev) => {
+      let curPlayers = prev.players;
+      let curRetired = prev.retiredPlayers;
+      let curProBowlBySeason = prev.proBowlBySeason;
+      let nextProcessedYear = prev.lastOffseasonProcessedYear;
+      const rolloverNews: NewsItem[] = [];
+
+      if (nextProcessedYear < prev.seasonYear) {
+        let seasonPb = curProBowlBySeason.find((r) => r.seasonYear === prev.seasonYear);
+        if (!seasonPb) {
+          const picked = selectProBowlClass(prev.teams, curPlayers, prev.seasonYear);
+          seasonPb = { seasonYear: prev.seasonYear, selections: picked };
+          curProBowlBySeason = [seasonPb, ...curProBowlBySeason].slice(0, 30);
+        }
+        const latestChamp = prev.champions[0];
+        const championTeamId =
+          latestChamp && latestChamp.seasonYear === prev.seasonYear ? latestChamp.winnerTeamId : undefined;
+        const rollover = foldSeasonAndProcessRetirements({
+          players: curPlayers,
+          teams: prev.teams,
+          retiredPlayers: curRetired,
+          seasonYear: prev.seasonYear,
+          championTeamId,
+          proBowlPlayerIds: seasonPb.selections.map((s) => s.playerId),
+          releaseExpiringContracts: true,
+          keepSeasonStats: true,
+        });
+        curPlayers = rollover.players;
+        curRetired = rollover.retiredPlayers;
+        nextProcessedYear = prev.seasonYear;
+        rolloverNews.push(...rollover.news);
+      }
+
+      const testedProspects = prev.prospects.map((pr) => ({ ...pr, combineTested: true }));
+
+      return {
+        ...prev,
+        leaguePhase: 'COMBINE_MID_MARCH',
+        players: curPlayers,
+        retiredPlayers: curRetired,
+        proBowlBySeason: curProBowlBySeason,
+        lastOffseasonProcessedYear: nextProcessedYear,
+        prospects: testedProspects,
+        combineCompleted: true,
+        news: ([
+          ...rolloverNews,
+          {
+            id: `news_combine_open_${prev.draftYear}`,
+            week: 1,
+            category: 'DRAFT',
+            headline: `March NFL Scouting Combine Opens in Indianapolis (${prev.draftYear} Class)`,
+            detail: `Prospect 40-yard dashes, bench reps, and athletic testing are live ahead of the ${prev.draftYear} NFL Draft in ${prev.draftHostCity}.`,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  // Phase 2 -> Phase 3: March Combine -> Late-April NFL Draft (Rotating Host City)
+  const handleAdvanceToLateAprilDraft = () => {
+    setState((prev) => ({
+      ...prev,
+      leaguePhase: 'DRAFT_LATE_APRIL',
+      combineCompleted: true,
+      draftActive: true,
+      prospects: prev.prospects.map((pr) => ({ ...pr, combineTested: true })),
+      news: ([
+        {
+          id: `news_april_draft_${prev.draftYear}`,
+          week: 1,
+          category: 'DRAFT',
+          headline: `Late April: The ${prev.draftYear} NFL Draft Goes Live in ${prev.draftHostCity}!`,
+          detail: `Hosted at ${prev.draftHostVenue}. All 7 rounds are open in Combine & Draft.`,
+        } satisfies NewsItem,
+        ...prev.news,
+      ] as NewsItem[]).slice(0, 60),
+    }));
+  };
+
+  // Phase 3 -> Phase 4: Late-April Draft -> June 1 Fiscal Year Reset & July Training Camp (Continuous up to 100 Seasons!)
+  const handleEnterTrainingCamp = () => {
     clearPausedGame();
     setState((prev) => {
+      if (prev.franchiseSeasonNumber >= MAX_FRANCHISE_SEASONS) {
+        return prev;
+      }
+
+      let curPlayers = prev.players;
+      let curRetired = prev.retiredPlayers;
+      let curProBowlBySeason = prev.proBowlBySeason;
+      let nextProcessedYear = prev.lastOffseasonProcessedYear;
+      const rolloverNews: NewsItem[] = [];
+
+      if (nextProcessedYear < prev.seasonYear) {
+        let seasonPb = curProBowlBySeason.find((r) => r.seasonYear === prev.seasonYear);
+        if (!seasonPb) {
+          const picked = selectProBowlClass(prev.teams, curPlayers, prev.seasonYear);
+          seasonPb = { seasonYear: prev.seasonYear, selections: picked };
+          curProBowlBySeason = [seasonPb, ...curProBowlBySeason].slice(0, 30);
+        }
+        const latestChamp = prev.champions[0];
+        const championTeamId =
+          latestChamp && latestChamp.seasonYear === prev.seasonYear ? latestChamp.winnerTeamId : undefined;
+        const rollover = foldSeasonAndProcessRetirements({
+          players: curPlayers,
+          teams: prev.teams,
+          retiredPlayers: curRetired,
+          seasonYear: prev.seasonYear,
+          championTeamId,
+          proBowlPlayerIds: seasonPb.selections.map((s) => s.playerId),
+          releaseExpiringContracts: true,
+          keepSeasonStats: false,
+        });
+        curPlayers = rollover.players;
+        curRetired = rollover.retiredPlayers;
+        nextProcessedYear = prev.seasonYear;
+        rolloverNews.push(...rollover.news);
+      }
+
       const nextYear = prev.seasonYear + 1;
+      const nextSeasonNum = prev.franchiseSeasonNumber + 1;
       const resetTeams = prev.teams.map((t) => ({
         ...t,
         wins: 0,
@@ -572,31 +1005,8 @@ export default function App() {
         deadMoney: 6.0,
         ownerFunds: Number((t.ownerFunds + 35).toFixed(1)),
       }));
-      const agedPlayers = prev.players.map((p) => ({
-        ...p,
-        age: p.age + 1,
-        yearsLeft: Math.max(1, p.yearsLeft - 1),
-        suspensionWeeks: 0,
-        suspensionReason: undefined,
-        stats: {
-          gamesPlayed: 0,
-          passYards: 0,
-          passTD: 0,
-          interceptions: 0,
-          rushYards: 0,
-          rushTD: 0,
-          recYards: 0,
-          recTD: 0,
-          receptions: 0,
-          tackles: 0,
-          sacks: 0,
-          defInt: 0,
-          fgMade: 0,
-          fgAtt: 0,
-        },
-      }));
 
-      // Check for Expansion Teams scheduled to join in nextYear
+      // Check for Expansion Teams scheduled to join for the new league year
       const dueExpansions = prev.pendingExpansions.filter((e) => e.entrySeasonYear <= nextYear);
       const remainingPending = prev.pendingExpansions.filter((e) => e.entrySeasonYear > nextYear);
       const addedTeams: Team[] = [];
@@ -612,43 +1022,273 @@ export default function App() {
           week: 1,
           category: 'EXPANSION',
           headline: `Expansion Debut: ${built.team.city} ${built.team.name} Officially Join the NFL!`,
-          detail: `Assigned to ${built.team.conference} ${built.team.division}. Expansion Draft roster loaded and full ${nextYear} schedule generated.`,
+          detail: `Assigned to ${built.team.conference} ${built.team.division}. Expansion Draft roster loaded for July Training Camp.`,
           teamId: built.team.id,
         });
       });
 
       const finalTeams = [...resetTeams, ...addedTeams];
-      const finalPlayers = [...agedPlayers, ...addedPlayers];
+      const finalPlayers = resetPlayerSeasonStats([...curPlayers, ...addedPlayers]);
+      const nextDraftYr = Math.max(prev.draftYear + 1, nextYear + 1);
+      const nextHost = pickNextDraftHost(prev.draftHostCity, nextDraftYr);
 
       return {
         ...prev,
         seasonYear: nextYear,
+        franchiseSeasonNumber: nextSeasonNum,
         currentWeek: 1,
+        preseasonWeek: 1,
+        preseasonSchedule: [],
+        leaguePhase: 'TRAINING_CAMP_JULY',
         teams: finalTeams,
         players: finalPlayers,
+        retiredPlayers: curRetired,
+        proBowlBySeason: curProBowlBySeason,
+        lastOffseasonProcessedYear: nextProcessedYear,
         pendingExpansions: remainingPending,
+        halftimeShow: generateRandomHalftimeShow(nextYear, false),
         pausedGame: null,
         activeGameId: null,
-        draftPicks: ensureDraftPicks(finalTeams, prev.draftPicks, prev.draftYear),
-        prospects:
-          !prev.draftActive && prev.prospects.length < finalTeams.length * 7 + 20
-            ? generateDraftClass(prev.draftYear, Math.max(260, finalTeams.length * 7 + 36))
-            : prev.prospects,
+        draftYear: nextDraftYr,
+        draftHostCity: nextHost.city,
+        draftHostVenue: nextHost.venue,
+        draftPicks: ensureDraftPicks(finalTeams, prev.draftPicks.filter((pk) => pk.year >= nextDraftYr), nextDraftYr),
+        prospects: generateDraftClass(nextDraftYr, Math.max(260, finalTeams.length * 7 + 36)),
+        scoutingPoints: 15,
+        combineCompleted: false,
+        draftActive: false,
+        draftCursor: 0,
         schedule: generateSeasonSchedule(finalTeams),
         news: ([
           ...expansionNews,
+          ...rolloverNews,
           {
-            id: `news_newseason_${nextYear}`,
+            id: `news_camp_${nextYear}`,
             week: 1,
             category: 'GAME',
-            headline: `${nextYear} NFL Season Underway (${finalTeams.length} Teams)!`,
-            detail: 'Fresh 18-week schedule generated. Salary caps and rosters carried over.',
+            headline: `July Training Camp Opens for ${nextYear} Season (Season ${nextSeasonNum} of 100)`,
+            detail: `June 1 cap reset complete across ${finalTeams.length} teams. ${nextDraftYr} NFL Draft awarded to ${nextHost.city}.`,
           } satisfies NewsItem,
           ...prev.news,
         ] as NewsItem[]).slice(0, 60),
       };
     });
   };
+
+  // Phase 4 -> Phase 5: July Training Camp -> 4-Week Preseason Exhibition (3 Games + Week 4 All-Team Bye)
+  const handleStartPreseason = () => {
+    clearPausedGame();
+    setState((prev) => {
+      const preSched = generatePreseasonSchedule(prev.teams);
+      return {
+        ...prev,
+        leaguePhase: 'PRESEASON',
+        preseasonWeek: 1,
+        preseasonSchedule: preSched,
+        news: ([
+          {
+            id: `news_preseason_${prev.seasonYear}`,
+            week: 1,
+            category: 'GAME',
+            headline: `${prev.seasonYear} 4-Week Preseason Exhibition Slate Underway`,
+            detail: 'All teams play 3 exhibition games (Weeks 1–3) followed by a league-wide Week 4 Bye before Regular Season Kickoff.',
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  // Advance Preseason Week (Weeks 1..3 play/sim -> Week 4 All-Team Bye -> Regular Season Week 1!)
+  const handleAdvancePreseasonWeek = () => {
+    clearPausedGame();
+    setState((prev) => {
+      if (prev.preseasonWeek <= 3) {
+        let curPlayers = [...prev.players];
+        let curNews = [...prev.news];
+        const updatedPre = prev.preseasonSchedule.map((g) => {
+          if (g.week !== prev.preseasonWeek || g.played) return g;
+          const sim = simulateCpuGame(g, prev.teams, curPlayers, prev.difficulty);
+          curPlayers = sim.updatedPlayers;
+          if (sim.injuryNews.length > 0) {
+            curNews = [...sim.injuryNews, ...curNews];
+          }
+          return {
+            ...g,
+            played: true,
+            homeScore: sim.homeScore,
+            awayScore: sim.awayScore,
+            quarterScores: sim.quarterScores,
+            overtime: sim.overtime,
+            boxScore: sim.boxScore,
+            mvpName: sim.mvpName,
+            mvpLine: sim.mvpLine,
+          };
+        });
+        const inj = processWeeklyInjuries(
+          prev.preseasonWeek,
+          curPlayers,
+          prev.teams,
+          prev.userTeamId,
+          true
+        );
+        curPlayers = inj.players;
+        curNews = [...inj.news, ...curNews];
+
+        const nextPreWeek = prev.preseasonWeek + 1;
+        return {
+          ...prev,
+          preseasonWeek: nextPreWeek,
+          preseasonSchedule: updatedPre,
+          players: curPlayers,
+          pausedGame: null,
+          news: (
+            nextPreWeek === 4
+              ? [
+                  {
+                    id: `news_pre_bye_${prev.seasonYear}`,
+                    week: 1,
+                    category: 'GAME',
+                    headline: `Preseason Week 4: League-Wide Bye Week for All ${prev.teams.length} Teams`,
+                    detail: 'All 3 exhibition games are complete. Set your Week 1 starters and kick off the Regular Season next week!',
+                  } satisfies NewsItem,
+                  ...curNews,
+                ]
+              : curNews
+          ).slice(0, 60),
+        };
+      }
+
+      // Week 4 All-Team Bye -> Heal 1 week across rosters & Regular Season Week 1 Starts!
+      const byeHeal = processWeeklyInjuries(0, prev.players, prev.teams, prev.userTeamId, false);
+      return {
+        ...prev,
+        leaguePhase: 'REGULAR_SEASON',
+        currentWeek: 1,
+        preseasonWeek: 1,
+        preseasonSchedule: [],
+        players: byeHeal.players,
+        pausedGame: null,
+        schedule: prev.schedule.length > 0 ? prev.schedule : generateSeasonSchedule(prev.teams),
+        news: ([
+          ...byeHeal.news,
+          {
+            id: `news_reg_kickoff_${prev.seasonYear}`,
+            week: 1,
+            category: 'GAME',
+            headline: `Week 1 Kickoff: The ${prev.seasonYear}–${prev.seasonYear + 1} NFL Regular Season Begins!`,
+            detail: `Following the 4-week exhibition slate and Week 4 league-wide bye, all ${prev.teams.length} clubs kick off Week 1.`,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handleToggleProBowlPlayer = (targetYear: number, playerId: string) => {
+    setState((prev) => {
+      const targetPlayer = prev.players.find((p) => p.id === playerId);
+      if (!targetPlayer || !targetPlayer.teamId) return prev;
+      const targetTeam = prev.teams.find((t) => t.id === targetPlayer.teamId);
+      if (!targetTeam) return prev;
+
+      const updatedRecords = prev.proBowlBySeason.map((rec) => {
+        if (rec.seasonYear !== targetYear) return rec;
+        const exists = rec.selections.some((s) => s.playerId === playerId);
+        if (exists) {
+          return {
+            ...rec,
+            selections: rec.selections.filter((s) => s.playerId !== playerId),
+          };
+        }
+        return {
+          ...rec,
+          selections: [
+            ...rec.selections,
+            {
+              playerId: targetPlayer.id,
+              playerName: targetPlayer.name,
+              position: targetPlayer.position,
+              teamId: targetTeam.id,
+              teamAbbr: targetTeam.abbr,
+              conference: targetTeam.conference,
+              ovr: targetPlayer.ovr,
+              statSummary: `${targetPlayer.ovr} OVR (User Pick)`,
+              userSelected: true,
+            },
+          ],
+        };
+      });
+
+      return {
+        ...prev,
+        proBowlBySeason: updatedRecords,
+      };
+    });
+  };
+
+  const handleElectToHallOfFame = (playerId: string) => {
+    setState((prev) => {
+      const target = prev.retiredPlayers.find((r) => r.id === playerId);
+      if (!target || target.isHallOfFamer || prev.seasonYear < target.eligibleSeasonYear) {
+        return prev;
+      }
+      return {
+        ...prev,
+        retiredPlayers: prev.retiredPlayers.map((r) =>
+          r.id === playerId
+            ? { ...r, isHallOfFamer: true, hofInductedYear: prev.seasonYear }
+            : r
+        ),
+        news: ([
+          {
+            id: `news_hof_elect_${playerId}_${prev.seasonYear}`,
+            week: prev.currentWeek,
+            category: 'HALL_OF_FAME',
+            headline: `Hall of Fame Election: ${target.name} Enshrined in Canton!`,
+            detail: `Elected in ${prev.seasonYear} after fulfilling the mandatory 5-year retirement wait (${target.retiredSeasonYear}–${target.eligibleSeasonYear}).`,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handleSetStarterOverride = useCallback(
+    (teamId: string, position: Position, playerId: string) => {
+      setState((prev) => {
+        const targetTeam = prev.teams.find((t) => t.id === teamId);
+        const targetPlayer = prev.players.find((p) => p.id === playerId);
+        if (!targetTeam || !targetPlayer || isPlayerUnavailable(targetPlayer)) return prev;
+        return {
+          ...prev,
+          teams: prev.teams.map((t) =>
+            t.id === teamId
+              ? {
+                  ...t,
+                  starterOverrideIds: {
+                    ...(t.starterOverrideIds ?? {}),
+                    [position]: playerId,
+                  },
+                }
+              : t
+          ),
+          news: ([
+            {
+              id: `news_starter_${Date.now()}`,
+              week: prev.currentWeek,
+              category: 'FREE_AGENCY',
+              headline: `${targetTeam.abbr} Depth Chart: #${targetPlayer.jersey} ${targetPlayer.name} Flagged as ${position} Starter`,
+              detail: `Activated for game playing time and starting lineup duties.`,
+              teamId: targetTeam.id,
+            } satisfies NewsItem,
+            ...prev.news,
+          ] as NewsItem[]).slice(0, 60),
+        };
+      });
+    },
+    []
+  );
 
   // Roster & Cap Handlers
   const handleCutPlayer = (playerId: string) => {
@@ -756,6 +1396,79 @@ export default function App() {
             detail: reduced
               ? `Ban reduced to ${nextWeeks} week(s).`
               : `Arbitrator denied reduction; ${target.suspensionWeeks} weeks remain.`,
+            teamId: prev.userTeamId,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handleMoveToIR = (playerId: string) => {
+    setState((prev) => {
+      const target = prev.players.find((p) => p.id === playerId);
+      if (!target || target.teamId !== prev.userTeamId || !canMoveToInjuredReserve(target)) {
+        return prev;
+      }
+      const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);
+      return {
+        ...prev,
+        players: prev.players.map((p) =>
+          p.id === playerId
+            ? { ...p, onInjuredReserve: true, irMinimumReturnWeeks: 4 }
+            : p
+        ),
+        teams: prev.teams.map((t) => {
+          if (t.id !== prev.userTeamId || !t.starterOverrideIds) return t;
+          const nextOverrides = { ...t.starterOverrideIds };
+          if (nextOverrides[target.position] === playerId) {
+            delete nextOverrides[target.position];
+          }
+          return { ...t, starterOverrideIds: nextOverrides };
+        }),
+        news: ([
+          {
+            id: `news_ir_place_${playerId}_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'INJURY',
+            headline: `${uTeam?.abbr ?? 'TEAM'} Place ${target.position} ${target.name} on Injured Reserve (IR)`,
+            detail: `${target.injuryType ?? 'Severe Injury'} (${target.injuryWeeks}w remaining). Mandatory 4-week minimum IR stint before activation.`,
+            teamId: prev.userTeamId,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handleActivateFromIR = (playerId: string) => {
+    setState((prev) => {
+      const target = prev.players.find((p) => p.id === playerId);
+      if (!target || target.teamId !== prev.userTeamId || !canActivateFromInjuredReserve(target)) {
+        return prev;
+      }
+      const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);
+      return {
+        ...prev,
+        players: prev.players.map((p) =>
+          p.id === playerId
+            ? {
+                ...p,
+                onInjuredReserve: false,
+                injuryWeeks: 0,
+                injuryType: undefined,
+                injurySeverity: undefined,
+                irMinimumReturnWeeks: 0,
+              }
+            : p
+        ),
+        news: ([
+          {
+            id: `news_ir_activate_${playerId}_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'INJURY',
+            headline: `${uTeam?.abbr ?? 'TEAM'} Activate ${target.position} ${target.name} from Injured Reserve`,
+            detail: `Cleared medically and eligible to return to the active game-day lineup immediately.`,
             teamId: prev.userTeamId,
           } satisfies NewsItem,
           ...prev.news,
@@ -1379,8 +2092,14 @@ export default function App() {
   };
 
   const handleFinalizeDraft = () => {
+    if (state.leaguePhase === 'DRAFT_LATE_APRIL') {
+      handleEnterTrainingCamp();
+      setActiveTab('GAMEDAY');
+      return;
+    }
     setState((prev) => {
       const nextDraftYr = prev.draftYear + 1;
+      const nextHost = pickNextDraftHost(prev.draftHostCity, nextDraftYr);
       const nextPicks = ensureDraftPicks(
         prev.teams,
         prev.draftPicks.filter((pk) => pk.year >= nextDraftYr),
@@ -1389,6 +2108,8 @@ export default function App() {
       return {
         ...prev,
         draftYear: nextDraftYr,
+        draftHostCity: nextHost.city,
+        draftHostVenue: nextHost.venue,
         draftPicks: nextPicks,
         prospects: generateDraftClass(nextDraftYr, Math.max(260, prev.teams.length * 7 + 36)),
         scoutingPoints: 15,
@@ -1400,8 +2121,8 @@ export default function App() {
             id: `news_draft_done_${prev.draftYear}`,
             week: prev.currentWeek,
             category: 'DRAFT',
-            headline: `${prev.draftYear} NFL Draft Class Signed — ${nextDraftYr} Prospects Now Scouting`,
-            detail: `All drafted rookies are active on franchise rosters. 15 new Private Workouts unlocked for the ${nextDraftYr} Combine.`,
+            headline: `${prev.draftYear} NFL Draft Complete in ${prev.draftHostCity} — ${nextDraftYr} Draft Heads to ${nextHost.city}`,
+            detail: `All drafted rookies are active on franchise rosters. 15 new Private Workouts unlocked.`,
           } satisfies NewsItem,
           ...prev.news,
         ] as NewsItem[]).slice(0, 60),
@@ -1420,24 +2141,6 @@ export default function App() {
     [opponentTeam, state.players]
   );
 
-  // Quick Exhibition matchup if user is on Bye or eliminated in playoffs
-  const launchExhibition = () => {
-    const opp = state.teams.find((t) => t.id !== userTeam.id) ?? state.teams[0];
-    const exhId = `exh_${Date.now()}`;
-    const exhGame: ScheduledGame = {
-      id: exhId,
-      week: state.currentWeek,
-      homeTeamId: userTeam.id,
-      awayTeamId: opp.id,
-      played: false,
-      homeScore: 0,
-      awayScore: 0,
-      roundName: 'Exhibition Kickoff',
-    };
-    setState((prev) => ({ ...prev, schedule: [...prev.schedule, exhGame] }));
-    setActiveGameId(exhId);
-  };
-
   return (
     <div
       className={
@@ -1446,7 +2149,7 @@ export default function App() {
           : 'min-h-screen bg-[#0B0F17] text-slate-100 flex flex-col'
       }
     >
-      {/* TOP BAR CONTRACT: 3 ZONES (Wordmark — Nav Links — 1 Primary Action) */}
+      {/* TOP BAR CONTRACT: 3 ZONES (Wordmark — Primary Mode Switcher — Actions) */}
       <header className="sticky top-0 z-40 shrink-0 bg-[#0B0F17]/95 backdrop-blur border-b border-white/10">
         <div
           className={`max-w-[1600px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-6 ${
@@ -1457,6 +2160,7 @@ export default function App() {
           <button
             onClick={() => {
               setActiveGameId(null);
+              setAppMode('FRANCHISE');
               setActiveTab('GAMEDAY');
             }}
             className="font-display font-extrabold text-xl tracking-wide text-white whitespace-nowrap shrink-0 hover:text-amber-400 transition-colors"
@@ -1464,44 +2168,44 @@ export default function App() {
             GRIDIRON FRANCHISE 27
           </button>
 
-          {/* Zone 2: Concise Single-line Nav Links */}
-          <nav className="hidden lg:flex items-center gap-4 text-xs xl:text-sm font-medium">
-            {(
-              [
-                ['GAMEDAY', 'Game Day'],
-                ['PRACTICE', 'Practice & Film'],
-                ['STATS', 'Game Stats'],
-                ['ROSTER', 'Roster & Cap'],
-                ['TRADES', 'Trades'],
-                ['FREE_AGENCY', 'Free Agency'],
-                ['DRAFT', 'Combine & Draft'],
-                ['OWNER', 'Owner Hub'],
-                ['EXPANSION', 'Expansion'],
-                ['LEAGUE', 'Playoffs'],
-              ] as [NavTab, string][]
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                onClick={() => {
-                  setActiveGameId(null);
-                  setActiveTab(id);
-                }}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                  activeTab === id && !activeGameId
-                    ? 'border-amber-400 text-white'
-                    : 'border-transparent text-slate-400 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          {/* Zone 2: Primary Functional Modes (Franchise Mode vs NFL Operations) */}
+          <nav className="flex items-center gap-6 text-sm font-semibold">
+            <button
+              onClick={() => {
+                setActiveGameId(null);
+                setAppMode('FRANCHISE');
+              }}
+              className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                appMode === 'FRANCHISE' && !activeGameId
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              Franchise Mode
+            </button>
+            <button
+              onClick={() => {
+                setActiveGameId(null);
+                setAppMode('OPERATIONS');
+              }}
+              className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                appMode === 'OPERATIONS' && !activeGameId
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              <Mic2 className="w-3.5 h-3.5 text-amber-400" />
+              NFL Operations
+            </button>
           </nav>
 
-          {/* Zone 3: Continue Paused Game (when applicable) + Switch Team */}
+          {/* Zone 3: Continue Paused Game + Win 11 Installer + Switch Team */}
           <div className="shrink-0 flex items-center gap-2">
             {!activeGame && pausedGame && (() => {
               const pg = pausedGame;
-              const gMatch = state.schedule.find((g) => g.id === pg.gameId && !g.played);
+              const gMatch =
+                state.schedule.find((g) => g.id === pg.gameId && !g.played) ??
+                state.preseasonSchedule.find((g) => g.id === pg.gameId && !g.played);
               if (!gMatch) return null;
               const aT = state.teams.find((t) => t.id === gMatch.awayTeamId);
               const hT = state.teams.find((t) => t.id === gMatch.homeTeamId);
@@ -1519,7 +2223,7 @@ export default function App() {
             {!pwa.isInstalled && (
               <button
                 onClick={() => setShowWin11Installer(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-amber-500/40 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 transition-colors"
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-amber-500/40 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Monitor className="w-3.5 h-3.5" />
                 Win 11 Installer
@@ -1534,36 +2238,50 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile / Tablet Nav Strip */}
-        <div className="lg:hidden flex items-center gap-2 overflow-x-auto px-4 pb-2 text-xs">
-          {(
-            [
-              ['GAMEDAY', 'Game Day'],
-              ['PRACTICE', 'Practice'],
-              ['STATS', 'Stats'],
-              ['ROSTER', 'Roster'],
-              ['TRADES', 'Trades'],
-              ['FREE_AGENCY', 'Free Agency'],
-              ['DRAFT', 'Combine & Draft'],
-              ['OWNER', 'Owner'],
-              ['EXPANSION', 'Expansion'],
-              ['LEAGUE', 'Playoffs'],
-            ] as [NavTab, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => {
-                setActiveGameId(null);
-                setActiveTab(id);
-              }}
-              className={`px-3 py-1 rounded-md whitespace-nowrap ${
-                activeTab === id && !activeGameId ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {/* UNIFIED FRANCHISE MODE CATEGORY BAR */}
+        {!activeGame && appMode === 'FRANCHISE' && (
+          <div className="border-t border-white/5 bg-[#0E141E]">
+            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 py-1.5">
+              <div className="flex items-center gap-1 overflow-x-auto text-xs">
+                {(
+                  [
+                    ['GAMEDAY', 'Game Day'],
+                    ['PRACTICE', 'Practice & Film'],
+                    ['STATS', 'Game Stats'],
+                    ['STANDINGS', 'Standings & Playoffs'],
+                    ['ROSTER', 'Roster & Cap'],
+                    ['TRADES', 'Trades'],
+                    ['FREE_AGENCY', 'Free Agency'],
+                    ['DRAFT', 'Combine & Draft'],
+                    ['HOF', 'Hall of Fame'],
+                    ['OWNER', 'Owner Hub'],
+                  ] as [FranchiseTab, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    onClick={() => setActiveTab(id)}
+                    className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      activeTab === id
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono-tabular text-slate-400 shrink-0">
+                <span className="text-amber-400 font-semibold">
+                  Season {state.franchiseSeasonNumber}/{MAX_FRANCHISE_SEASONS}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{state.seasonYear}</span>
+                <span aria-hidden="true">·</span>
+                <span>{LEAGUE_PHASE_META[state.leaguePhase].calendarWindow}</span>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* MAIN CONTENT VIEWPORT */}
@@ -1588,6 +2306,7 @@ export default function App() {
             onSaveLiveState={handleSaveLiveState}
             onDiscardSavedState={handleDiscardSavedState}
             onDifficultyChange={(d) => setState((p) => ({ ...p, difficulty: d }))}
+            onSetTeamStarterOverride={handleSetStarterOverride}
             onGameComplete={(res) =>
               applyGameResult(
                 res.gameId,
@@ -1602,27 +2321,201 @@ export default function App() {
             }
             onExitGame={() => setActiveGameId(null)}
           />
+        ) : appMode === 'OPERATIONS' ? (
+          <NflOperationsView
+            teams={state.teams}
+            seasonYear={state.seasonYear}
+            franchiseSeasonNumber={state.franchiseSeasonNumber}
+            currentWeek={state.currentWeek}
+            leaguePhase={state.leaguePhase}
+            draftYear={state.draftYear}
+            draftHostCity={state.draftHostCity}
+            draftHostVenue={state.draftHostVenue}
+            pendingExpansions={state.pendingExpansions}
+            halftimeShow={state.halftimeShow}
+            halftimeHistory={state.halftimeHistory}
+            onUpdateHalftimeShow={(cfg) => setState((prev) => ({ ...prev, halftimeShow: cfg }))}
+            onUpdateDraftHost={(city, venue) =>
+              setState((prev) => ({ ...prev, draftHostCity: city, draftHostVenue: venue }))
+            }
+            onAddExpansionNow={handleAddExpansionNow}
+            onScheduleExpansion={handleScheduleExpansion}
+            onActivateScheduledNow={handleActivateScheduledNow}
+            onCancelScheduled={handleCancelScheduled}
+            onReturnToFranchise={() => setAppMode('FRANCHISE')}
+          />
         ) : (
           <>
             {activeTab === 'GAMEDAY' && (
               <div className="space-y-4">
+                {/* CONTINUOUS OFFSEASON / CAMP / 4-WEEK PRESEASON FLOW STEPPER */}
+                {state.leaguePhase !== 'REGULAR_SEASON' && state.leaguePhase !== 'PLAYOFFS' && (
+                  <div className="rounded-xl bg-[#131A26] border border-amber-500/45 p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-semibold text-amber-400">
+                          {state.seasonYear} NFL CALENDAR · {LEAGUE_PHASE_META[state.leaguePhase].calendarWindow.toUpperCase()}
+                          {state.leaguePhase === 'DRAFT_LATE_APRIL' ? ` · HOST: ${state.draftHostCity.toUpperCase()}` : ''}
+                        </div>
+                        <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                          {state.leaguePhase === 'PRESEASON'
+                            ? state.preseasonWeek <= 3
+                              ? `Exhibition Week ${state.preseasonWeek} of 4 (3 Games + Week 4 Bye)`
+                              : 'Preseason Week 4 of 4 — League-Wide Bye Week'
+                            : LEAGUE_PHASE_META[state.leaguePhase].label}
+                        </h2>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          {state.leaguePhase === 'PRESEASON' && state.preseasonWeek === 4
+                            ? 'All 3 exhibition games are complete. Every NFL club is on a Week 4 Bye before Regular Season Week 1 kicks off next week.'
+                            : LEAGUE_PHASE_META[state.leaguePhase].summary}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {state.franchiseSeasonNumber >= MAX_FRANCHISE_SEASONS &&
+                        state.leaguePhase === 'OFFSEASON_POST_SB' ? (
+                          <div className="px-4 py-2 rounded-lg bg-amber-500/15 border border-amber-400 text-amber-300 text-xs font-bold">
+                            100-Season Franchise Complete! Inspect Hall of Fame or Reset to start a new dynasty.
+                          </div>
+                        ) : state.leaguePhase === 'OFFSEASON_POST_SB' ? (
+                          <>
+                            <button
+                              onClick={() => setActiveTab('FREE_AGENCY')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Open Free Agency
+                            </button>
+                            <button
+                              onClick={() => setActiveTab('STANDINGS')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Pro Bowl Honors
+                            </button>
+                            <button
+                              onClick={handleAdvanceToMidMarchCombine}
+                              className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                            >
+                              Advance to March Combine →
+                            </button>
+                          </>
+                        ) : state.leaguePhase === 'COMBINE_MID_MARCH' ? (
+                          <>
+                            <button
+                              onClick={() => setActiveTab('DRAFT')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Open March Combine
+                            </button>
+                            <button
+                              onClick={handleAdvanceToLateAprilDraft}
+                              className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                            >
+                              Advance to April Draft ({state.draftHostCity.split(',')[0]}) →
+                            </button>
+                          </>
+                        ) : state.leaguePhase === 'DRAFT_LATE_APRIL' || state.leaguePhase === 'FISCAL_YEAR_JUNE_1' ? (
+                          <>
+                            <button
+                              onClick={() => setActiveTab('DRAFT')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Open {state.draftHostCity.split(',')[0]} Draft Room
+                            </button>
+                            <button
+                              onClick={handleEnterTrainingCamp}
+                              className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                            >
+                              Open July Training Camp ({state.seasonYear + 1}) →
+                            </button>
+                          </>
+                        ) : state.leaguePhase === 'TRAINING_CAMP_JULY' ? (
+                          <>
+                            <button
+                              onClick={() => setActiveTab('PRACTICE')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Run Camp Practice
+                            </button>
+                            <button
+                              onClick={() => setActiveTab('ROSTER')}
+                              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs whitespace-nowrap"
+                            >
+                              Set Depth Starters
+                            </button>
+                            <button
+                              onClick={handleStartPreseason}
+                              className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                            >
+                              Start 4-Week Exhibition Season →
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={handleAdvancePreseasonWeek}
+                            className={`px-5 py-2.5 rounded-lg font-bold text-xs whitespace-nowrap ${
+                              state.preseasonWeek === 4
+                                ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                            }`}
+                          >
+                            {state.preseasonWeek < 3
+                              ? `Sim Exhibition Week ${state.preseasonWeek} & Advance →`
+                              : state.preseasonWeek === 3
+                                ? 'Sim Exhibition Week 3 → Week 4 Bye'
+                                : `Kick Off ${state.seasonYear} Regular Season Week 1 →`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+                      {(
+                        [
+                          ['OFFSEASON_POST_SB', '1. Feb · Free Agency Opens'],
+                          ['COMBINE_MID_MARCH', '2. Mar · Scouting Combine'],
+                          ['DRAFT_LATE_APRIL', `3. Apr · Draft (${state.draftHostCity.split(',')[0]})`],
+                          ['TRAINING_CAMP_JULY', '4. Jul · Training Camp'],
+                          ['PRESEASON', '5. Aug · 4-Wk Exhibition (3G + Bye)'],
+                        ] as [LeaguePhase, string][]
+                      ).map(([ph, title]) => (
+                        <div
+                          key={ph}
+                          className={`rounded-lg px-3 py-2 border ${
+                            state.leaguePhase === ph
+                              ? 'bg-amber-500/15 border-amber-400 text-amber-300 font-semibold'
+                              : 'bg-[#0B0F17] border-white/10 text-slate-400'
+                          }`}
+                        >
+                          {title}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* HERO MATCHUP SPLIT */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 rounded-xl bg-[#131A26] border border-white/10 overflow-hidden items-stretch">
                   <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between gap-4">
                     <div>
-                      <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
-                        <span>{state.seasonYear}–{state.seasonYear + 1} NFL Season</span>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-amber-400 font-semibold">
+                        <span>Season {state.franchiseSeasonNumber} of {MAX_FRANCHISE_SEASONS} ({state.seasonYear}–{state.seasonYear + 1})</span>
                         <span aria-hidden="true">·</span>
                         <span>
-                          {state.currentWeek <= 18
-                            ? `Week ${state.currentWeek}`
-                            : state.currentWeek === 19
-                              ? 'Wild Card Round'
-                              : state.currentWeek === 20
-                                ? 'Divisional Round'
-                                : state.currentWeek === 21
-                                  ? 'Conference Championships'
-                                  : 'Super Bowl LXI'}
+                          {state.leaguePhase === 'REGULAR_SEASON' || state.leaguePhase === 'PLAYOFFS'
+                            ? state.currentWeek <= 18
+                              ? `Week ${state.currentWeek}`
+                              : state.currentWeek === 19
+                                ? 'Wild Card Round'
+                                : state.currentWeek === 20
+                                  ? 'Divisional Round'
+                                  : state.currentWeek === 21
+                                    ? 'Conference Championships'
+                                    : `Super Bowl ${state.seasonYear}`
+                            : state.leaguePhase === 'PRESEASON'
+                              ? state.preseasonWeek <= 3
+                                ? `Exhibition Week ${state.preseasonWeek} of 4`
+                                : 'Exhibition Week 4 · League-Wide Bye'
+                              : LEAGUE_PHASE_META[state.leaguePhase].label}
                         </span>
                       </div>
 
@@ -1662,12 +2555,19 @@ export default function App() {
                           </div>
                           <div>
                             <div className="font-semibold text-white">
+                              {userNextGame.isPreseason ? `${userNextGame.roundName} · ` : ''}
                               {userNextGame.homeTeamId === userTeam.id ? 'Home vs' : 'Away at'}{' '}
                               {opponentTeam.city} {opponentTeam.name}
                             </div>
                             <div className="text-xs text-slate-400 font-mono-tabular">
-                              {userTeam.abbr} {userRatings.ovr} OVR ({userRatings.off} OFF / {userRatings.def} DEF) ·{' '}
-                              {opponentTeam.abbr} {oppRatings.ovr} OVR
+                              {userTeam.abbr} {userRatings.ovr} OVR
+                              {leagueRankMap.get(userTeam.id)
+                                ? ` (#${leagueRankMap.get(userTeam.id)!.offRank} OFF · #${leagueRankMap.get(userTeam.id)!.defRank} DEF)`
+                                : ` (${userRatings.off} OFF / ${userRatings.def} DEF)`}{' '}
+                              · {opponentTeam.abbr} {oppRatings.ovr} OVR
+                              {leagueRankMap.get(opponentTeam.id)
+                                ? ` (#${leagueRankMap.get(opponentTeam.id)!.offRank} OFF · #${leagueRankMap.get(opponentTeam.id)!.defRank} DEF)`
+                                : ''}
                             </div>
                           </div>
                         </div>
@@ -1680,7 +2580,9 @@ export default function App() {
                             <Play className="w-4 h-4 fill-current" />
                             {pausedGame?.gameId === userNextGame.id
                               ? `Continue Game (Q${pausedGame.quarter <= 4 ? pausedGame.quarter : 'OT'} · ${pausedGame.awayScore}–${pausedGame.homeScore})`
-                              : 'Play Game'}
+                              : userNextGame.isPreseason
+                                ? 'Play Preseason'
+                                : 'Play Game'}
                           </button>
                           {pausedGame?.gameId === userNextGame.id && (
                             <button
@@ -1694,10 +2596,14 @@ export default function App() {
                             </button>
                           )}
                           <button
-                            onClick={handleAdvanceWeek}
+                            onClick={
+                              state.leaguePhase === 'PRESEASON'
+                                ? handleAdvancePreseasonWeek
+                                : handleAdvanceWeek
+                            }
                             className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold whitespace-nowrap"
                           >
-                            Sim Week
+                            {state.leaguePhase === 'PRESEASON' ? 'Sim Preseason' : 'Sim Week'}
                           </button>
                         </div>
                       </div>
@@ -1705,28 +2611,41 @@ export default function App() {
                       <div className="rounded-xl bg-[#0B0F17] border border-white/10 p-4 flex flex-wrap items-center justify-between gap-4">
                         <div>
                           <div className="font-semibold text-white">
-                            {state.currentWeek <= 18
-                              ? 'Bye Week — Rest & Roster Preparation'
-                              : 'Week Complete or Playoff Round Ready'}
+                            {state.leaguePhase === 'PRESEASON' && state.preseasonWeek === 4
+                              ? 'Preseason Week 4 — League-Wide Bye Week for All Teams'
+                              : state.leaguePhase !== 'REGULAR_SEASON' && state.leaguePhase !== 'PLAYOFFS'
+                                ? `${LEAGUE_PHASE_META[state.leaguePhase].label}`
+                                : state.currentWeek <= 18
+                                  ? 'Bye Week — Rest & Roster Preparation'
+                                  : 'Week Complete or Playoff Round Ready'}
                           </div>
                           <div className="text-xs text-slate-400 mt-0.5">
-                            Advance the league week or jump into an exhibition game right now.
+                            {state.leaguePhase === 'PRESEASON' && state.preseasonWeek === 4
+                              ? 'All 3 exhibition games finished. Ready to kick off Week 1 of the Regular Season!'
+                              : state.leaguePhase !== 'REGULAR_SEASON' && state.leaguePhase !== 'PLAYOFFS'
+                                ? 'Use the NFL Offseason Calendar above to advance phases, manage your roster, or run training.'
+                                : state.currentWeek <= 18
+                                  ? 'Your club has a scheduled regular-season Bye Week. Run practice, review film, or advance the week.'
+                                  : 'Advance the postseason round or check Standings & Playoffs for active matchups.'}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <button
-                            onClick={launchExhibition}
-                            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
-                          >
-                            <Play className="w-4 h-4 fill-current" />
-                            Play Exhibition
-                          </button>
-                          <button
-                            onClick={handleAdvanceWeek}
-                            className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold"
-                          >
-                            Advance Week
-                          </button>
+                          {state.leaguePhase === 'PRESEASON' && state.preseasonWeek === 4 ? (
+                            <button
+                              onClick={handleAdvancePreseasonWeek}
+                              className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm whitespace-nowrap"
+                            >
+                              <Play className="w-4 h-4 fill-current" />
+                              Start Regular Season Week 1 →
+                            </button>
+                          ) : state.leaguePhase === 'REGULAR_SEASON' || state.leaguePhase === 'PLAYOFFS' ? (
+                            <button
+                              onClick={handleAdvanceWeek}
+                              className="px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold whitespace-nowrap"
+                            >
+                              Advance Week
+                            </button>
+                          ) : null}
                         </div>
                       </div>
                     )}
@@ -1781,7 +2700,7 @@ export default function App() {
                       {userTeam.wins}-{userTeam.losses}{userTeam.ties ? `-${userTeam.ties}` : ''}
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
-                      Team OVR {userRatings.ovr} · PF {userTeam.pf} / PA {userTeam.pa}
+                      Team OVR {userRatings.ovr} · OFF #{leagueRankMap.get(userTeam.id)?.offRank ?? '—'} · DEF #{leagueRankMap.get(userTeam.id)?.defRank ?? '—'} · PF {userTeam.pf} / PA {userTeam.pa}
                     </div>
                   </div>
 
@@ -1813,28 +2732,54 @@ export default function App() {
 
                   <div className="rounded-xl bg-[#131A26] border border-white/10 p-5">
                     <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>Roster Discipline</span>
+                      <span>Health &amp; Discipline</span>
                       <ShieldAlert className="w-4 h-4 text-red-400" />
                     </div>
-                    <div className="font-display font-extrabold text-3xl text-white mt-2 tabular-nums">
-                      {userSuspendedCount} Suspended
+                    <div className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-2 tabular-nums">
+                      {userMedicalSummary.injuredOut} Inj · {userMedicalSummary.onIR} IR · {userSuspendedCount} Susp
                     </div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      HC {userTeam.coaches.hc.name} ({userTeam.coaches.hc.ovr} OVR)
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 mt-1">
+                      <span>HC {userTeam.coaches.hc.name} ({userTeam.coaches.hc.ovr} OVR)</span>
+                      {(userMedicalSummary.irEligible > 0 || userMedicalSummary.irReady > 0) && (
+                        <button
+                          onClick={() => setActiveTab('ROSTER')}
+                          className="text-amber-400 hover:text-amber-300 font-semibold whitespace-nowrap"
+                        >
+                          {userMedicalSummary.irReady > 0
+                            ? `${userMedicalSummary.irReady} IR Ready →`
+                            : `${userMedicalSummary.irEligible} IR Eligible →`}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* RECENT LEAGUE WIRE PREVIEW */}
+                {/* RECENT LEAGUE WIRE & HALFTIME SHOW PREVIEW */}
                 <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="font-display font-bold text-2xl text-white">Recent Franchise &amp; League Wire</h2>
-                    <button
-                      onClick={() => setActiveTab('LEAGUE')}
-                      className="text-xs text-amber-400 hover:text-amber-300 font-semibold"
-                    >
-                      View Full Schedule &amp; Playoffs →
-                    </button>
+                    <div className="flex items-center gap-4 text-xs">
+                      <button
+                        onClick={() => setAppMode('OPERATIONS')}
+                        className="text-slate-300 hover:text-amber-300 font-medium flex items-center gap-1"
+                      >
+                        <Mic2 className="w-3.5 h-3.5 text-amber-400" />
+                        Halftime: {state.halftimeShow.headliner}
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('HOF')}
+                        className="text-slate-300 hover:text-amber-300 font-medium flex items-center gap-1"
+                      >
+                        <Award className="w-3.5 h-3.5 text-amber-400" />
+                        Hall of Fame ({state.retiredPlayers.filter((r) => r.isHallOfFamer).length})
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('STANDINGS')}
+                        className="text-amber-400 hover:text-amber-300 font-semibold"
+                      >
+                        View Standings &amp; Playoffs →
+                      </button>
+                    </div>
                   </div>
                   <div className="divide-y divide-white/5">
                     {state.news.slice(0, 5).map((n) => (
@@ -1860,6 +2805,9 @@ export default function App() {
                 onRestructurePlayer={handleRestructurePlayer}
                 onSuspendPlayer={handleSuspendPlayer}
                 onAppealSuspension={handleAppealSuspension}
+                onSetStarterOverride={handleSetStarterOverride}
+                onMoveToIR={handleMoveToIR}
+                onActivateFromIR={handleActivateFromIR}
               />
             )}
 
@@ -1888,6 +2836,8 @@ export default function App() {
                 players={state.players}
                 userTeam={userTeam}
                 draftYear={state.draftYear}
+                draftHostCity={state.draftHostCity}
+                draftHostVenue={state.draftHostVenue}
                 prospects={state.prospects}
                 draftPicks={state.draftPicks}
                 scoutingPoints={state.scoutingPoints}
@@ -1918,16 +2868,11 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'EXPANSION' && (
-              <ExpansionHubView
-                teams={state.teams}
-                seasonYear={state.seasonYear}
-                currentWeek={state.currentWeek}
-                pendingExpansions={state.pendingExpansions}
-                onAddExpansionNow={handleAddExpansionNow}
-                onScheduleExpansion={handleScheduleExpansion}
-                onActivateScheduledNow={handleActivateScheduledNow}
-                onCancelScheduled={handleCancelScheduled}
+            {activeTab === 'HOF' && (
+              <HallOfFameView
+                retiredPlayers={state.retiredPlayers}
+                currentSeasonYear={state.seasonYear}
+                onElectToHallOfFame={handleElectToHallOfFame}
               />
             )}
 
@@ -1935,21 +2880,62 @@ export default function App() {
               <PracticeHubView
                 userTeam={userTeam}
                 userNextGame={userNextGame}
+                injuredCount={userMedicalSummary.injuredOut}
+                irCount={userMedicalSummary.onIR}
                 onCompletePractice={(type: PracticeType, summary: string) => {
-                  setState((prev) => ({
-                    ...prev,
-                    news: ([
-                      {
-                        id: `news_prac_${Date.now()}`,
-                        week: prev.currentWeek,
-                        category: 'GAME',
-                        headline: `${userTeam.abbr} Complete ${type.replace(/_/g, ' ')} Session`,
-                        detail: summary,
-                        teamId: prev.userTeamId,
-                      },
-                      ...prev.news,
-                    ] as NewsItem[]).slice(0, 60),
-                  }));
+                  const riskMap: Record<PracticeType, number> = {
+                    LIGHT_NO_PADS: 0.005,
+                    LIGHT_WITH_PADS: 0.012,
+                    TOUGH_NO_PADS: 0.028,
+                    TOUGH_WITH_PADS: 0.05,
+                    WALKTHROUGH: 0,
+                    FILM_REVIEW: 0,
+                  };
+                  const risk = riskMap[type] ?? 0;
+                  let injuryAlert: string | null = null;
+                  let practiceRoll: ReturnType<typeof rollMatchupInjury> | null = null;
+                  if (risk > 0 && Math.random() < risk) {
+                    practiceRoll = rollMatchupInjury({
+                      players: state.players,
+                      teams: state.teams,
+                      homeTeamId: userTeam.id,
+                      week: state.currentWeek,
+                      userTeamId: userTeam.id,
+                      autoCpuIR: false,
+                    });
+                    if (practiceRoll.injuredPlayer) {
+                      const ip = practiceRoll.injuredPlayer;
+                      injuryAlert = `Practice Injury: ${ip.position} ${ip.name} suffered ${ip.injuryType} (${ip.injurySeverity}, out ${ip.injuryWeeks}w).${
+                        (ip.injuryWeeks ?? 0) >= 4 ? ' Eligible for Injured Reserve (IR) in Roster & Cap.' : ''
+                      }`;
+                    }
+                  }
+
+                  setState((prev) => {
+                    const nextPlayers = practiceRoll?.injuredPlayer
+                      ? prev.players.map((p) =>
+                          p.id === practiceRoll!.injuredPlayer!.id ? practiceRoll!.injuredPlayer! : p
+                        )
+                      : prev.players;
+                    const practiceNews: NewsItem = {
+                      id: `news_prac_${Date.now()}`,
+                      week: prev.currentWeek,
+                      category: 'GAME',
+                      headline: `${userTeam.abbr} Complete ${type.replace(/_/g, ' ')} Session`,
+                      detail: summary,
+                      teamId: prev.userTeamId,
+                    };
+                    const appended = practiceRoll?.news
+                      ? [practiceRoll.news, practiceNews]
+                      : [practiceNews];
+                    return {
+                      ...prev,
+                      players: nextPlayers,
+                      news: [...appended, ...prev.news].slice(0, 60),
+                    };
+                  });
+
+                  return injuryAlert;
                 }}
               />
             )}
@@ -1967,20 +2953,30 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'LEAGUE' && (
+            {activeTab === 'STANDINGS' && (
               <LeaguePlayoffsView
                 teams={state.teams}
                 players={state.players}
                 userTeamId={state.userTeamId}
+                seasonYear={state.seasonYear}
                 currentWeek={state.currentWeek}
                 schedule={state.schedule}
                 news={state.news}
                 champions={state.champions}
+                proBowlBySeason={state.proBowlBySeason}
                 pausedGame={pausedGame}
                 onPlayGame={(g) => setActiveGameId(g.id, false)}
                 onSimGame={handleSimSingleGame}
                 onAdvanceWeek={handleAdvanceWeek}
-                onStartNewSeason={handleStartNewSeason}
+                onStartNewSeason={() => {
+                  setState((prev) =>
+                    prev.leaguePhase === 'PLAYOFFS' || prev.leaguePhase === 'REGULAR_SEASON'
+                      ? { ...prev, leaguePhase: 'OFFSEASON_POST_SB' }
+                      : prev
+                  );
+                  setActiveTab('GAMEDAY');
+                }}
+                onToggleProBowlPlayer={handleToggleProBowlPlayer}
               />
             )}
           </>
@@ -1997,7 +2993,7 @@ export default function App() {
                   Select Your {state.seasonYear} NFL Franchise ({state.teams.length} Teams)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Switch active team control at any time, add an expansion franchise, or reset the league.
+                  Switch active team control at any time, open NFL Operations for expansion, or reset the league.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -2015,11 +3011,11 @@ export default function App() {
                   onClick={() => {
                     setShowTeamPicker(false);
                     setActiveGameId(null);
-                    setActiveTab('EXPANSION');
+                    setAppMode('OPERATIONS');
                   }}
                   className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
                 >
-                  + Add Expansion Team
+                  NFL Operations · Expansion
                 </button>
                 <button
                   onClick={() => {

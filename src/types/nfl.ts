@@ -42,6 +42,26 @@ export interface PlayerSeasonStats {
   fgAtt: number;
 }
 
+export interface CareerStatTotals {
+  seasonsPlayed: number;
+  gamesPlayed: number;
+  passYards: number;
+  passTD: number;
+  interceptions: number;
+  rushYards: number;
+  rushTD: number;
+  recYards: number;
+  recTD: number;
+  receptions: number;
+  tackles: number;
+  sacks: number;
+  defInt: number;
+  fgMade: number;
+  fgAtt: number;
+  rings: number;
+  proBowls?: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -50,6 +70,7 @@ export interface Player {
   age: number;
   jersey: number;
   ovr: number;
+  peakOvr?: number;
   spd: number;
   str: number;
   awr: number;
@@ -64,8 +85,17 @@ export interface Player {
   suspensionWeeks: number; // 0 = active
   suspensionReason?: SuspensionReason;
   totalSuspensions: number;
+  injuryType?: string;
+  injurySeverity?: InjurySeverity;
+  injuryWeeks?: number; // 0 or undefined = healthy
+  onInjuredReserve?: boolean;
+  irMinimumReturnWeeks?: number; // NFL 4-week IR minimum countdown
+  totalInjuries?: number;
   stats: PlayerSeasonStats;
+  careerStats?: CareerStatTotals;
 }
+
+export type InjurySeverity = 'Minor' | 'Moderate' | 'Severe' | 'Season-Ending';
 
 export type CoachRole = 'HC' | 'OC' | 'DC';
 
@@ -113,6 +143,7 @@ export interface Team {
     oc: Coach;
     dc: Coach;
   };
+  starterOverrideIds?: Partial<Record<Position, string>>;
   wins: number;
   losses: number;
   ties: number;
@@ -167,7 +198,7 @@ export interface RelocationCity {
 
 export interface ScheduledGame {
   id: string;
-  week: number; // 1-18 reg season, 19 WC, 20 DIV, 21 CONF, 22 SB
+  week: number; // 1-18 reg season, 19 WC, 20 DIV, 21 CONF, 22 SB, or 1-3 preseason
   homeTeamId: string;
   awayTeamId: string;
   played: boolean;
@@ -179,6 +210,7 @@ export interface ScheduledGame {
   };
   overtime?: boolean;
   isPlayoff?: boolean;
+  isPreseason?: boolean;
   roundName?: string;
   boxScore?: Record<string, LiveGameBoxEntry>;
   mvpName?: string;
@@ -195,10 +227,82 @@ export interface PlayoffSeed {
 export interface NewsItem {
   id: string;
   week: number;
-  category: 'SUSPENSION' | 'FREE_AGENCY' | 'OWNER' | 'GAME' | 'PLAYOFFS' | 'EXPANSION' | 'TRADE' | 'DRAFT';
+  category:
+    | 'SUSPENSION'
+    | 'INJURY'
+    | 'FREE_AGENCY'
+    | 'OWNER'
+    | 'GAME'
+    | 'PLAYOFFS'
+    | 'EXPANSION'
+    | 'TRADE'
+    | 'DRAFT'
+    | 'HALL_OF_FAME'
+    | 'OPERATIONS';
   headline: string;
   detail: string;
   teamId?: string;
+}
+
+export type LeaguePhase =
+  | 'REGULAR_SEASON'
+  | 'PLAYOFFS'
+  | 'OFFSEASON_POST_SB'
+  | 'COMBINE_MID_MARCH'
+  | 'DRAFT_LATE_APRIL'
+  | 'FISCAL_YEAR_JUNE_1'
+  | 'TRAINING_CAMP_JULY'
+  | 'PRESEASON';
+
+export interface ProBowlSelection {
+  playerId: string;
+  playerName: string;
+  position: Position;
+  teamId: string;
+  teamAbbr: string;
+  conference: Conference;
+  ovr: number;
+  statSummary: string;
+  userSelected?: boolean;
+}
+
+export interface ProBowlSeasonRecord {
+  seasonYear: number;
+  selections: ProBowlSelection[];
+}
+
+export interface DraftHostCity {
+  city: string;
+  state: string;
+  venue: string;
+  tagline: string;
+}
+
+export interface RetiredPlayer {
+  id: string;
+  name: string;
+  position: Position;
+  lastTeamId: string | null;
+  lastTeamAbbr: string;
+  retiredAge: number;
+  retiredSeasonYear: number;
+  eligibleSeasonYear: number; // retiredSeasonYear + 5 (5-year HOF waiting rule)
+  peakOvr: number;
+  hofScore: number;
+  careerStats: CareerStatTotals;
+  isHallOfFamer: boolean;
+  hofInductedYear?: number;
+}
+
+export interface HalftimeShowConfig {
+  seasonYear: number;
+  headliner: string;
+  headlinerGenre: string;
+  guestStars: string[];
+  stageTheme: string;
+  ratingBoost: number;
+  projectedViewersM: number;
+  locked: boolean;
 }
 
 export interface ChampionRecord {
@@ -217,11 +321,16 @@ export type DefensePlayType =
   | 'TAMPA_2'
   | 'COVER_3'
   | 'COVER_1'
+  | 'COVER_2_MAN'
+  | 'COVER_0_MAN'
   | 'MAN_BLITZ'
   | 'ZONE_BLITZ'
   | 'ZERO_BLITZ'
+  | 'DOUBLE_A_BLITZ'
+  | 'NICKEL_BLITZ'
   | 'COVER_4'
   | 'COVER_6'
+  | 'BEAR_46'
   | 'GOAL_LINE'
   | 'PREVENT'
   | 'FG_BLOCK';
@@ -290,7 +399,7 @@ export interface SavedLiveGameState {
   gameId: string;
   quarterLength: QuarterLength;
   controlMode: 'PLAYER' | 'COACH';
-  phase: 'PLAY_CALL' | 'PRE_SNAP' | 'PAT_CHOICE' | 'KICK_METER' | 'HALFTIME';
+  phase: 'PLAY_CALL' | 'PRE_SNAP' | 'PAT_CHOICE' | 'KICK_METER' | 'HALFTIME' | 'KICKOFF';
   quarter: number;
   clockSeconds: number;
   playClock: number;

@@ -1,24 +1,65 @@
 import { SALARY_CAP_2026, STADIUM_IMAGES } from '../data/nfl2026Teams';
 import {
+  CareerStatTotals,
+  Conference,
   CpuTradeOffer,
   Difficulty,
+  DraftHostCity,
   DraftPick,
   DraftProspect,
+  HalftimeShowConfig,
+  InjurySeverity,
+  LeaguePhase,
   LiveGameBoxEntry,
   NewsItem,
   PendingExpansion,
   Player,
   PlayoffSeed,
   Position,
+  ProBowlSelection,
+  RetiredPlayer,
   ScheduledGame,
   SuspensionReason,
   Team,
 } from '../types/nfl';
 
-export function getTeamRoster(teamId: string, players: Player[], includeSuspended = true): Player[] {
+export function isPlayerUnavailable(p: Player): boolean {
+  return p.suspensionWeeks > 0 || (p.injuryWeeks ?? 0) > 0 || Boolean(p.onInjuredReserve);
+}
+
+export function canMoveToInjuredReserve(p: Player): boolean {
+  return Boolean(p.teamId) && !p.onInjuredReserve && (p.injuryWeeks ?? 0) >= 4;
+}
+
+export function canActivateFromInjuredReserve(p: Player): boolean {
+  return (
+    Boolean(p.onInjuredReserve) &&
+    (p.injuryWeeks ?? 0) === 0 &&
+    (p.irMinimumReturnWeeks ?? 0) === 0
+  );
+}
+
+export function getTeamRoster(teamId: string, players: Player[], includeUnavailable = true): Player[] {
   return players
-    .filter((p) => p.teamId === teamId && (includeSuspended || p.suspensionWeeks === 0))
+    .filter((p) => p.teamId === teamId && (includeUnavailable || !isPlayerUnavailable(p)))
     .sort((a, b) => b.ovr - a.ovr);
+}
+
+export function getPositionStarterId(
+  team: Team | undefined,
+  pos: Position,
+  activeTeamPlayers: Player[]
+): string | null {
+  const candidates = activeTeamPlayers
+    .filter((p) => p.position === pos && !isPlayerUnavailable(p))
+    .sort((a, b) => b.ovr - a.ovr);
+  if (candidates.length === 0) return null;
+  const overrideId = team?.starterOverrideIds?.[pos];
+  if (overrideId) {
+    const found = candidates.find((p) => p.id === overrideId);
+    if (found) return found.id;
+  }
+  return candidates[0].id;
 }
 
 // Baseline depth cap allocation ($96M) accounts for the remaining 35 depth/practice-squad players of a 53-man roster
@@ -49,12 +90,20 @@ export function getTeamRatings(team: Team, players: Player[]): {
   off: number;
   def: number;
 } {
-  const active = players.filter((p) => p.teamId === team.id && p.suspensionWeeks === 0);
-  const offPos = new Set(['QB', 'RB', 'WR', 'TE', 'OL']);
-  const defPos = new Set(['DL', 'LB', 'CB', 'S']);
+  const active = players.filter((p) => p.teamId === team.id && !isPlayerUnavailable(p));
+  const offPos = new Set<Position>(['QB', 'RB', 'WR', 'TE', 'OL']);
+  const defPos = new Set<Position>(['DL', 'LB', 'CB', 'S']);
+  const overrides = team.starterOverrideIds ?? {};
+  const overrideSet = new Set(Object.values(overrides).filter(Boolean) as string[]);
 
-  const offPlayers = active.filter((p) => offPos.has(p.position)).sort((a, b) => b.ovr - a.ovr).slice(0, 9);
-  const defPlayers = active.filter((p) => defPos.has(p.position)).sort((a, b) => b.ovr - a.ovr).slice(0, 7);
+  const sortWithStarterBoost = (a: Player, b: Player) => {
+    const aOvr = overrideSet.has(a.id) ? a.ovr + 40 : a.ovr;
+    const bOvr = overrideSet.has(b.id) ? b.ovr + 40 : b.ovr;
+    return bOvr - aOvr;
+  };
+
+  const offPlayers = active.filter((p) => offPos.has(p.position)).sort(sortWithStarterBoost).slice(0, 9);
+  const defPlayers = active.filter((p) => defPos.has(p.position)).sort(sortWithStarterBoost).slice(0, 7);
 
   const avg = (arr: Player[]) => (arr.length ? arr.reduce((s, p) => s + p.ovr, 0) / arr.length : 72);
   const hcBonus = (team.coaches.hc.ovr - 82) * 0.12;
@@ -357,6 +406,7 @@ export function simulateCpuGame(
   boxScore: Record<string, LiveGameBoxEntry>;
   mvpName: string;
   mvpLine: string;
+  injuryNews: NewsItem[];
 } {
   const home = teams.find((t) => t.id === game.homeTeamId)!;
   const away = teams.find((t) => t.id === game.awayTeamId)!;
@@ -418,42 +468,39 @@ export function simulateCpuGame(
   }
 
   // Distribute realistic stats to starters on both teams (precomputed O(N) lookup)
-  const buildTeamRoleMap = (teamId: string) => {
-    const teamPlayers = players.filter((pl) => pl.teamId === teamId && pl.suspensionWeeks === 0);
-    let qb1Id: string | undefined;
-    let qbBest = -1;
-    let rb1Id: string | undefined;
-    let rbBest = -1;
-    const wrCandidates: Player[] = [];
+  const buildTeamRoleMap = (teamObj: Team) => {
+    const teamPlayers = players.filter((pl) => pl.teamId === teamObj.id && !isPlayerUnavailable(pl));
+    const overrides = teamObj.starterOverrideIds ?? {};
+    const qb1Id = getPositionStarterId(teamObj, 'QB', teamPlayers) ?? undefined;
+    const rb1Id = getPositionStarterId(teamObj, 'RB', teamPlayers) ?? undefined;
+    const wrOverrideId = overrides.WR;
+    const teOverrideId = overrides.TE;
+    const wrCandidates = teamPlayers
+      .filter((pl) => pl.position === 'WR' || pl.position === 'TE')
+      .sort((a, b) => {
+        const aScore = a.id === wrOverrideId || a.id === teOverrideId ? a.ovr + 40 : a.ovr;
+        const bScore = b.id === wrOverrideId || b.id === teOverrideId ? b.ovr + 40 : b.ovr;
+        return bScore - aScore;
+      });
+    const wrTopIds = wrCandidates.slice(0, 3).map((w) => w.id);
     const defIds = new Set<string>();
-
     for (const pl of teamPlayers) {
-      if (pl.position === 'QB' && pl.ovr > qbBest) {
-        qbBest = pl.ovr;
-        qb1Id = pl.id;
-      } else if (pl.position === 'RB' && pl.ovr > rbBest) {
-        rbBest = pl.ovr;
-        rb1Id = pl.id;
-      } else if (pl.position === 'WR' || pl.position === 'TE') {
-        wrCandidates.push(pl);
-      } else if (pl.position === 'DL' || pl.position === 'LB' || pl.position === 'CB' || pl.position === 'S') {
+      if (pl.position === 'DL' || pl.position === 'LB' || pl.position === 'CB' || pl.position === 'S') {
         defIds.add(pl.id);
       }
     }
-    wrCandidates.sort((a, b) => b.ovr - a.ovr);
-    const wrTopIds = wrCandidates.slice(0, 3).map((w) => w.id);
     return { qb1Id, rb1Id, wrTopIds, defIds };
   };
 
-  const homeRoles = buildTeamRoleMap(home.id);
-  const awayRoles = buildTeamRoleMap(away.id);
+  const homeRoles = buildTeamRoleMap(home);
+  const awayRoles = buildTeamRoleMap(away);
   const boxScore: Record<string, LiveGameBoxEntry> = {};
   let bestMvpScore = -1;
   let mvpName = homeScore >= awayScore ? `${home.abbr} Offense` : `${away.abbr} Offense`;
   let mvpLine = `${Math.max(homeScore, awayScore)}–${Math.min(homeScore, awayScore)}`;
 
-  const updatedPlayers = players.map((p) => {
-    if ((p.teamId !== home.id && p.teamId !== away.id) || p.suspensionWeeks > 0) return p;
+  let updatedPlayers = players.map((p) => {
+    if ((p.teamId !== home.id && p.teamId !== away.id) || isPlayerUnavailable(p)) return p;
     const isHome = p.teamId === home.id;
     const teamPts = isHome ? homeScore : awayScore;
     const teamWon = isHome ? homeScore >= awayScore : awayScore > homeScore;
@@ -557,6 +604,24 @@ export function simulateCpuGame(
     return { ...p, stats };
   });
 
+  // Small realistic chance (~5%) of an in-game injury during simulated CPU games
+  const injuryNews: NewsItem[] = [];
+  if (Math.random() < 0.05) {
+    const rolled = rollMatchupInjury({
+      players: updatedPlayers,
+      teams,
+      homeTeamId: home.id,
+      awayTeamId: away.id,
+      week: game.week,
+      userTeamId: undefined, // simulateCpuGame handles team checks below; user live games handle separately
+      autoCpuIR: true,
+    });
+    if (rolled.injuredPlayer) {
+      updatedPlayers = rolled.players;
+      if (rolled.news) injuryNews.push(rolled.news);
+    }
+  }
+
   return {
     homeScore,
     awayScore,
@@ -566,6 +631,7 @@ export function simulateCpuGame(
     boxScore,
     mvpName,
     mvpLine,
+    injuryNews,
   };
 }
 
@@ -643,6 +709,307 @@ export function processWeeklySuspensions(
         });
       }
       candidates.splice(idx, 1);
+    }
+  }
+
+  return { players: updated, news };
+}
+
+export interface InjurySpec {
+  type: string;
+  severity: InjurySeverity;
+  minWks: number;
+  maxWks: number;
+}
+
+export const INJURY_CATALOG: InjurySpec[] = [
+  // Minor (1-2 weeks)
+  { type: 'Hamstring Tightness', severity: 'Minor', minWks: 1, maxWks: 2 },
+  { type: 'Turf Toe', severity: 'Minor', minWks: 1, maxWks: 2 },
+  { type: 'Quad Contusion', severity: 'Minor', minWks: 1, maxWks: 1 },
+  { type: 'Hip Pointer', severity: 'Minor', minWks: 1, maxWks: 2 },
+  { type: 'Finger Sprain', severity: 'Minor', minWks: 1, maxWks: 1 },
+  // Moderate (2-3 weeks)
+  { type: 'Ankle Sprain', severity: 'Moderate', minWks: 2, maxWks: 3 },
+  { type: 'Concussion Protocol', severity: 'Moderate', minWks: 1, maxWks: 3 },
+  { type: 'Rib Contusion', severity: 'Moderate', minWks: 2, maxWks: 3 },
+  { type: 'Shoulder AC Sprain', severity: 'Moderate', minWks: 2, maxWks: 3 },
+  { type: 'Calf Strain', severity: 'Moderate', minWks: 2, maxWks: 3 },
+  // Severe (4-8 weeks — IR Eligible!)
+  { type: 'High Ankle Sprain', severity: 'Severe', minWks: 4, maxWks: 6 },
+  { type: 'MCL Sprain', severity: 'Severe', minWks: 4, maxWks: 7 },
+  { type: 'Fractured Clavicle', severity: 'Severe', minWks: 6, maxWks: 8 },
+  { type: 'Meniscus Tear', severity: 'Severe', minWks: 5, maxWks: 8 },
+  { type: 'Torn Labrum', severity: 'Severe', minWks: 5, maxWks: 8 },
+  // Season-Ending (12-18 weeks — IR Eligible!)
+  { type: 'Torn ACL', severity: 'Season-Ending', minWks: 14, maxWks: 18 },
+  { type: 'Ruptured Achilles', severity: 'Season-Ending', minWks: 14, maxWks: 18 },
+  { type: 'Torn Patellar Tendon', severity: 'Season-Ending', minWks: 12, maxWks: 16 },
+  { type: 'Fractured Fibula', severity: 'Season-Ending', minWks: 10, maxWks: 14 },
+];
+
+export function rollInjurySpec(forceSeverity?: InjurySeverity): {
+  type: string;
+  severity: InjurySeverity;
+  weeks: number;
+} {
+  let targetSeverity: InjurySeverity;
+  if (forceSeverity) {
+    targetSeverity = forceSeverity;
+  } else {
+    const r = Math.random();
+    if (r < 0.34) targetSeverity = 'Minor';
+    else if (r < 0.68) targetSeverity = 'Moderate';
+    else if (r < 0.89) targetSeverity = 'Severe';
+    else targetSeverity = 'Season-Ending';
+  }
+  const pool = INJURY_CATALOG.filter((s) => s.severity === targetSeverity);
+  const spec = pool[Math.floor(Math.random() * pool.length)] ?? INJURY_CATALOG[0];
+  const weeks = spec.minWks + Math.floor(Math.random() * (spec.maxWks - spec.minWks + 1));
+  return { type: spec.type, severity: spec.severity, weeks };
+}
+
+export function rollMatchupInjury(params: {
+  players: Player[];
+  teams: Team[];
+  homeTeamId: string;
+  awayTeamId?: string;
+  week: number;
+  userTeamId?: string;
+  autoCpuIR?: boolean;
+  forceSeverity?: InjurySeverity;
+  candidateIds?: string[];
+}): {
+  players: Player[];
+  injuredPlayer?: Player;
+  news?: NewsItem;
+} {
+  const {
+    players,
+    teams,
+    homeTeamId,
+    awayTeamId,
+    week,
+    userTeamId,
+    autoCpuIR = true,
+    forceSeverity,
+    candidateIds,
+  } = params;
+
+  const candidateSet = candidateIds ? new Set(candidateIds) : null;
+  const activeQbCounts = new Map<string, number>();
+  for (const p of players) {
+    if ((p.teamId === homeTeamId || p.teamId === awayTeamId) && p.position === 'QB' && !isPlayerUnavailable(p)) {
+      activeQbCounts.set(p.teamId!, (activeQbCounts.get(p.teamId!) ?? 0) + 1);
+    }
+  }
+
+  const eligible = players.filter((p) => {
+    if (p.teamId !== homeTeamId && p.teamId !== awayTeamId) return false;
+    if (isPlayerUnavailable(p)) return false;
+    if (candidateSet && !candidateSet.has(p.id)) return false;
+    if (p.position === 'QB' && (activeQbCounts.get(p.teamId!) ?? 0) <= 1) return false;
+    if (p.position === 'K' || p.position === 'P') return false;
+    return true;
+  });
+
+  if (eligible.length === 0) return { players };
+
+  // Weight toward high-contact positions & older/lower-STR players
+  const weighted: Player[] = [];
+  for (const p of eligible) {
+    const contactWt =
+      p.position === 'RB' || p.position === 'LB' || p.position === 'WR' || p.position === 'DL' ? 3 : 2;
+    const ageWt = p.age >= 30 ? 2 : 1;
+    const totalWt = contactWt + ageWt;
+    for (let k = 0; k < totalWt; k++) weighted.push(p);
+  }
+
+  const target = weighted[Math.floor(Math.random() * weighted.length)] ?? eligible[0];
+  const spec = rollInjurySpec(forceSeverity);
+  const isUser = Boolean(userTeamId && target.teamId === userTeamId);
+  const placeOnIR = autoCpuIR && !isUser && spec.weeks >= 4;
+  const team = teams.find((t) => t.id === target.teamId);
+
+  const updatedTarget: Player = {
+    ...target,
+    injuryType: spec.type,
+    injurySeverity: spec.severity,
+    injuryWeeks: spec.weeks,
+    onInjuredReserve: placeOnIR,
+    irMinimumReturnWeeks: placeOnIR ? 4 : 0,
+    totalInjuries: (target.totalInjuries ?? 0) + 1,
+  };
+
+  const nextPlayers = players.map((p) => (p.id === target.id ? updatedTarget : p));
+
+  const irNote = placeOnIR
+    ? ` Placed on Injured Reserve (min 4 weeks).`
+    : spec.weeks >= 4 && isUser
+      ? ` Severe injury — eligible to be placed on Injured Reserve (IR) in Roster & Cap.`
+      : '';
+
+  const news: NewsItem = {
+    id: `news_inj_${week}_${target.id}_${Date.now()}`,
+    week,
+    category: 'INJURY',
+    headline: `${team?.abbr ?? 'NFL'} Injury: ${target.position} ${target.name} Out ${spec.weeks}w (${spec.type})`,
+    detail: `Severity: ${spec.severity} (${spec.weeks} week${spec.weeks === 1 ? '' : 's'}).${irNote}`,
+    teamId: target.teamId ?? undefined,
+  };
+
+  return { players: nextPlayers, injuredPlayer: updatedTarget, news };
+}
+
+export function processWeeklyInjuries(
+  week: number,
+  players: Player[],
+  teams: Team[],
+  userTeamId: string,
+  rollNewInjuries = true
+): { players: Player[]; news: NewsItem[] } {
+  const news: NewsItem[] = [];
+  const teamMap = new Map<string, Team>();
+  teams.forEach((t) => teamMap.set(t.id, t));
+
+  // 1. Heal / decrement existing injuries and IR minimum-stay counters
+  let updated = players.map((p) => {
+    const curWks = p.injuryWeeks ?? 0;
+    const curIrMin = p.irMinimumReturnWeeks ?? 0;
+    if (curWks <= 0 && !p.onInjuredReserve) return p;
+
+    const nextWks = Math.max(0, curWks - 1);
+    const nextIrMin = p.onInjuredReserve ? Math.max(0, curIrMin - 1) : 0;
+    const team = p.teamId ? teamMap.get(p.teamId) : undefined;
+    const isUser = p.teamId === userTeamId;
+
+    if (p.onInjuredReserve) {
+      const wasReadyBefore = curWks === 0 && curIrMin === 0;
+      const isReadyNow = nextWks === 0 && nextIrMin === 0;
+
+      if (isReadyNow && !isUser) {
+        // CPU team automatically activates player once healthy and 4-week IR minimum has elapsed
+        if (p.ovr >= 82) {
+          news.push({
+            id: `news_ir_act_${week}_${p.id}`,
+            week,
+            category: 'INJURY',
+            headline: `${team?.abbr ?? 'NFL'} Activate ${p.position} ${p.name} from IR`,
+            detail: `Cleared following ${p.injuryType ?? 'injury'} recovery and mandatory IR stint.`,
+            teamId: p.teamId ?? undefined,
+          });
+        }
+        return {
+          ...p,
+          injuryWeeks: 0,
+          injuryType: undefined,
+          injurySeverity: undefined,
+          onInjuredReserve: false,
+          irMinimumReturnWeeks: 0,
+        };
+      }
+
+      if (isReadyNow && isUser && !wasReadyBefore) {
+        news.push({
+          id: `news_ir_ready_${week}_${p.id}`,
+          week,
+          category: 'INJURY',
+          headline: `${p.name} (${team?.abbr ?? 'TEAM'}) Cleared for IR Activation`,
+          detail: `${p.position} ${p.name} has recovered from ${p.injuryType ?? 'injury'} and met the 4-week IR minimum. Activate in Roster & Cap.`,
+          teamId: p.teamId ?? undefined,
+        });
+      }
+
+      return {
+        ...p,
+        injuryWeeks: nextWks,
+        irMinimumReturnWeeks: nextIrMin,
+      };
+    }
+
+    // Standard non-IR injury recovery
+    if (nextWks === 0) {
+      if (isUser || p.ovr >= 83) {
+        news.push({
+          id: `news_heal_${week}_${p.id}`,
+          week,
+          category: 'INJURY',
+          headline: `${p.name} (${team?.abbr ?? 'FA'}) Cleared to Play`,
+          detail: `${p.position} ${p.name} has recovered from ${p.injuryType ?? 'an injury'} and is active.`,
+          teamId: p.teamId ?? undefined,
+        });
+      }
+      return {
+        ...p,
+        injuryWeeks: 0,
+        injuryType: undefined,
+        injurySeverity: undefined,
+        irMinimumReturnWeeks: 0,
+      };
+    }
+
+    return {
+      ...p,
+      injuryWeeks: nextWks,
+    };
+  });
+
+  // 2. Roll 1-3 new weekly league-wide football injuries during active weeks
+  if (rollNewInjuries && week <= 20) {
+    const newCount = Math.random() < 0.45 ? 1 : Math.random() < 0.8 ? 2 : 3;
+    const activeQbCounts = new Map<string, number>();
+    for (const p of updated) {
+      if (p.teamId && p.position === 'QB' && !isPlayerUnavailable(p)) {
+        activeQbCounts.set(p.teamId, (activeQbCounts.get(p.teamId) ?? 0) + 1);
+      }
+    }
+
+    const pickedTeams = new Set<string>();
+    for (let i = 0; i < newCount; i++) {
+      const pool = updated.filter((p) => {
+        if (!p.teamId || isPlayerUnavailable(p)) return false;
+        if (pickedTeams.has(p.teamId)) return false;
+        if (p.position === 'K' || p.position === 'P') return false;
+        if (p.position === 'QB' && (activeQbCounts.get(p.teamId) ?? 0) <= 1) return false;
+        return p.ovr >= 74;
+      });
+      if (pool.length === 0) break;
+
+      const target = pool[Math.floor(Math.random() * pool.length)];
+      pickedTeams.add(target.teamId!);
+      const spec = rollInjurySpec();
+      const isUser = target.teamId === userTeamId;
+      const placeOnIR = !isUser && spec.weeks >= 4;
+      const team = teamMap.get(target.teamId!);
+
+      updated = updated.map((p) =>
+        p.id === target.id
+          ? {
+              ...p,
+              injuryType: spec.type,
+              injurySeverity: spec.severity,
+              injuryWeeks: spec.weeks,
+              onInjuredReserve: placeOnIR,
+              irMinimumReturnWeeks: placeOnIR ? 4 : 0,
+              totalInjuries: (p.totalInjuries ?? 0) + 1,
+            }
+          : p
+      );
+
+      const irSuffix = placeOnIR
+        ? ' Placed on Injured Reserve (IR).'
+        : spec.weeks >= 4 && isUser
+          ? ' Severe injury — eligible for Injured Reserve (IR) in Roster & Cap.'
+          : '';
+
+      news.push({
+        id: `news_inj_wk_${week}_${target.id}`,
+        week,
+        category: 'INJURY',
+        headline: `${team?.abbr ?? 'NFL'} Injury: ${target.position} ${target.name} Out ${spec.weeks}w (${spec.type})`,
+        detail: `${spec.severity} ${spec.type}.${irSuffix}`,
+        teamId: target.teamId ?? undefined,
+      });
     }
   }
 
@@ -1283,7 +1650,7 @@ export function buildTeamPosMaxMap(teamId: string, allPlayers: Player[]): Partia
   const posMax: Partial<Record<Position, number>> = {};
   for (let i = 0; i < allPlayers.length; i++) {
     const p = allPlayers[i];
-    if (p.teamId !== teamId || p.suspensionWeeks > 0) continue;
+    if (p.teamId !== teamId || isPlayerUnavailable(p)) continue;
     const prev = posMax[p.position] ?? 0;
     if (p.ovr > prev) posMax[p.position] = p.ovr;
   }
@@ -1317,4 +1684,872 @@ export function pickBestProspectForCpu(
   return pickBestProspectFromPosMap(buildTeamPosMaxMap(team.id, allPlayers), available);
 }
 
+export const MAX_FRANCHISE_SEASONS = 100;
+
+export const NFL_DRAFT_HOST_CITIES: DraftHostCity[] = [
+  { city: 'Pittsburgh, PA', state: 'PA', venue: 'Point State Park & Acrisure Plaza', tagline: 'Steel City Three Rivers Stage' },
+  { city: 'Green Bay, WI', state: 'WI', venue: 'Lambeau Field Titletown Theater', tagline: 'Historic Frozen Tundra Showcase' },
+  { city: 'Detroit, MI', state: 'MI', venue: 'Campus Martius & Hart Plaza', tagline: 'Motor City Waterfront Stage' },
+  { city: 'Nashville, TN', state: 'TN', venue: 'Lower Broadway & Nissan Riverfront', tagline: 'Music City Primetime Stage' },
+  { city: 'Las Vegas, NV', state: 'NV', venue: 'Allegiant Plaza & Bellagio Stage', tagline: 'Desert Lights Draft Showcase' },
+  { city: 'Kansas City, MO', state: 'MO', venue: 'Union Station & Liberty Memorial', tagline: 'Heartland Draft Theater' },
+  { city: 'Cleveland, OH', state: 'OH', venue: 'Rock & Roll Hall of Fame Lakefront', tagline: 'North Coast Lakefront Stage' },
+  { city: 'Chicago, IL', state: 'IL', venue: 'Grant Park Draft Town', tagline: 'Lake Michigan Skyline Stage' },
+  { city: 'Philadelphia, PA', state: 'PA', venue: 'Ben Franklin Parkway Art Steps', tagline: 'City of Brotherly Love Stage' },
+  { city: 'New Orleans, LA', state: 'LA', venue: 'Caesars Superdome & French Quarter', tagline: 'Crescent City Draft Festival' },
+  { city: 'Dallas / Arlington, TX', state: 'TX', venue: 'AT&T Stadium Miller LiteHouse', tagline: 'Lone Star Showcase' },
+  { city: 'Los Angeles, CA', state: 'CA', venue: 'SoFi Stadium Hollywood Park', tagline: 'West Coast Pavilion Stage' },
+  { city: 'Atlanta, GA', state: 'GA', venue: 'Centennial Olympic Park', tagline: 'Peachtree Downtown Showcase' },
+  { city: 'Miami, FL', state: 'FL', venue: 'Bayfront Park Biscayne Waterfront', tagline: 'South Beach Night Stage' },
+  { city: 'Denver, CO', state: 'CO', venue: 'Civic Center Park Mile High', tagline: 'Rocky Mountain Draft Plaza' },
+  { city: 'Seattle, WA', state: 'WA', venue: 'Lumen Field Elliott Bay Plaza', tagline: 'Emerald City Harbor Stage' },
+];
+
+export function pickNextDraftHost(prevCity: string | undefined, draftYear: number): DraftHostCity {
+  const candidates = NFL_DRAFT_HOST_CITIES.filter((c) => c.city !== prevCity);
+  const idx = (draftYear * 7 + Math.floor(Math.random() * candidates.length)) % candidates.length;
+  return candidates[idx] ?? NFL_DRAFT_HOST_CITIES[0];
+}
+
+export const LEAGUE_PHASE_META: Record<
+  LeaguePhase,
+  { label: string; calendarWindow: string; summary: string }
+> = {
+  REGULAR_SEASON: {
+    label: 'Regular Season',
+    calendarWindow: 'September – Early January',
+    summary: '18-week NFL regular season schedule, weekly practices, trades, and playoff race.',
+  },
+  PLAYOFFS: {
+    label: 'NFL Playoffs & Super Bowl',
+    calendarWindow: 'Mid January – Early February',
+    summary: 'Wild Card, Divisional, Conference Championships, and the Super Bowl (Pro Bowl game retired; Pro Bowl honors awarded).',
+  },
+  OFFSEASON_POST_SB: {
+    label: 'Free Agency Opens (Post-Super Bowl)',
+    calendarWindow: 'Mid February',
+    summary: 'Super Bowl complete — Free Agency begins immediately! Retirements, Pro Bowl selections, and 5-year Hall of Fame ballot open.',
+  },
+  COMBINE_MID_MARCH: {
+    label: 'NFL Scouting Combine',
+    calendarWindow: 'March (Indianapolis)',
+    summary: 'Prospects run the 40-yard dash, bench press, and agility drills ahead of the Draft.',
+  },
+  DRAFT_LATE_APRIL: {
+    label: 'NFL Draft',
+    calendarWindow: 'Late April (Rotating Host City)',
+    summary: '7-Round NFL Draft hosted in rotating NFL cities. Draft future franchise cornerstones.',
+  },
+  FISCAL_YEAR_JUNE_1: {
+    label: 'League Fiscal Year Start',
+    calendarWindow: 'June 1',
+    summary: 'New NFL fiscal year begins June 1: cap space resets, dead money clears, and expansion clubs debut.',
+  },
+  TRAINING_CAMP_JULY: {
+    label: 'NFL Training Camp',
+    calendarWindow: 'July',
+    summary: 'June 1 Fiscal Year active. Rookies and veterans report to July Training Camp for padded practices and depth chart battles.',
+  },
+  PRESEASON: {
+    label: 'Exhibition Preseason (4 Weeks)',
+    calendarWindow: 'August (3 Games + Week 4 Bye)',
+    summary: '4-week exhibition slate: 3 live preseason games followed by a league-wide Week 4 Bye before Regular Season Kickoff.',
+  },
+};
+
+export function createEmptyCareerStats(): CareerStatTotals {
+  return {
+    seasonsPlayed: 0,
+    gamesPlayed: 0,
+    passYards: 0,
+    passTD: 0,
+    interceptions: 0,
+    rushYards: 0,
+    rushTD: 0,
+    recYards: 0,
+    recTD: 0,
+    receptions: 0,
+    tackles: 0,
+    sacks: 0,
+    defInt: 0,
+    fgMade: 0,
+    fgAtt: 0,
+    rings: 0,
+    proBowls: 0,
+  };
+}
+
+export function resetPlayerSeasonStats(players: Player[]): Player[] {
+  return players.map((p) => ({
+    ...p,
+    injuryWeeks: 0,
+    injuryType: undefined,
+    injurySeverity: undefined,
+    onInjuredReserve: false,
+    irMinimumReturnWeeks: 0,
+    stats: {
+      gamesPlayed: 0,
+      passYards: 0,
+      passTD: 0,
+      interceptions: 0,
+      rushYards: 0,
+      rushTD: 0,
+      recYards: 0,
+      recTD: 0,
+      receptions: 0,
+      tackles: 0,
+      sacks: 0,
+      defInt: 0,
+      fgMade: 0,
+      fgAtt: 0,
+    },
+  }));
+}
+
+export function selectProBowlClass(
+  teams: Team[],
+  players: Player[],
+  _seasonYear: number
+): ProBowlSelection[] {
+  const teamMap = new Map<string, Team>();
+  teams.forEach((t) => teamMap.set(t.id, t));
+
+  const formatStatLine = (p: Player): string => {
+    if (p.position === 'QB') {
+      return `${p.stats.passYards} YDS · ${p.stats.passTD} TD`;
+    }
+    if (p.position === 'RB') {
+      return `${p.stats.rushYards} RUSH · ${p.stats.rushTD} TD`;
+    }
+    if (p.position === 'WR' || p.position === 'TE') {
+      return `${p.stats.receptions} REC · ${p.stats.recYards} YDS`;
+    }
+    if (p.position === 'K') {
+      return `${p.stats.fgMade}/${p.stats.fgAtt} FG`;
+    }
+    if (p.position === 'DL' || p.position === 'LB') {
+      return `${p.stats.tackles} TKL · ${p.stats.sacks} SCK`;
+    }
+    if (p.position === 'CB' || p.position === 'S') {
+      return `${p.stats.tackles} TKL · ${p.stats.defInt} INT`;
+    }
+    return `${p.ovr} OVR Anchor`;
+  };
+
+  const scorePlayerForProBowl = (p: Player): number => {
+    const s = p.stats;
+    if (p.position === 'QB') return p.ovr * 2 + s.passYards * 0.02 + s.passTD * 2.4 - s.interceptions * 1.5;
+    if (p.position === 'RB') return p.ovr * 2 + s.rushYards * 0.04 + s.rushTD * 3.5;
+    if (p.position === 'WR' || p.position === 'TE') return p.ovr * 2 + s.recYards * 0.04 + s.recTD * 3.5;
+    if (p.position === 'DL' || p.position === 'LB') return p.ovr * 2 + s.tackles * 0.45 + s.sacks * 4.5;
+    if (p.position === 'CB' || p.position === 'S') return p.ovr * 2 + s.tackles * 0.35 + s.defInt * 8;
+    if (p.position === 'K') return p.ovr * 2 + s.fgMade * 1.5;
+    return p.ovr * 2;
+  };
+
+  const slots: { pos: Position; count: number }[] = [
+    { pos: 'QB', count: 2 },
+    { pos: 'RB', count: 2 },
+    { pos: 'WR', count: 3 },
+    { pos: 'TE', count: 1 },
+    { pos: 'OL', count: 2 },
+    { pos: 'DL', count: 2 },
+    { pos: 'LB', count: 2 },
+    { pos: 'CB', count: 2 },
+    { pos: 'S', count: 1 },
+    { pos: 'K', count: 1 },
+  ];
+
+  const selections: ProBowlSelection[] = [];
+  (['AFC', 'NFC'] as Conference[]).forEach((conf) => {
+    const confPlayers = players.filter((p) => {
+      if (!p.teamId) return false;
+      const t = teamMap.get(p.teamId);
+      return t?.conference === conf;
+    });
+
+    slots.forEach(({ pos, count }) => {
+      const top = confPlayers
+        .filter((p) => p.position === pos)
+        .sort((a, b) => scorePlayerForProBowl(b) - scorePlayerForProBowl(a))
+        .slice(0, count);
+
+      top.forEach((p) => {
+        const tm = teamMap.get(p.teamId!)!;
+        selections.push({
+          playerId: p.id,
+          playerName: p.name,
+          position: p.position,
+          teamId: tm.id,
+          teamAbbr: tm.abbr,
+          conference: conf,
+          ovr: p.ovr,
+          statSummary: formatStatLine(p),
+        });
+      });
+    });
+  });
+
+  return selections;
+}
+
+export function generatePreseasonSchedule(teams: Team[]): ScheduledGame[] {
+  const ids = teams.map((t) => t.id);
+  const schedule: ScheduledGame[] = [];
+
+  // 3 Exhibition weeks (Week 1, Week 2, Week 3). Week 4 is a league-wide Bye Week for all teams!
+  for (let w = 1; w <= 3; w++) {
+    const rotated = [...ids];
+    for (let s = 0; s < w * 3 + 1; s++) {
+      const first = rotated.shift();
+      if (first) rotated.push(first);
+    }
+    const used = new Set<string>();
+    let gNum = 1;
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i];
+      if (used.has(a)) continue;
+      let opp = rotated.find((b) => b !== a && !used.has(b));
+      if (!opp) {
+        opp = ids.find((b) => b !== a) ?? ids[0];
+      }
+      used.add(a);
+      used.add(opp);
+      const homeId = (i + w) % 2 === 0 ? a : opp;
+      const awayId = homeId === a ? opp : a;
+      schedule.push({
+        id: `pre_w${w}_g${gNum++}_${homeId}_${awayId}`,
+        week: w,
+        homeTeamId: homeId,
+        awayTeamId: awayId,
+        played: false,
+        homeScore: 0,
+        awayScore: 0,
+        isPreseason: true,
+        roundName: `Exhibition Week ${w}`,
+      });
+    }
+  }
+
+  return schedule;
+}
+
+export function computeHofScore(player: Player, career: CareerStatTotals): number {
+  const peak = player.peakOvr ?? player.ovr;
+  let statScore = 0;
+  if (player.position === 'QB') {
+    statScore = career.passYards / 750 + career.passTD * 0.45 - career.interceptions * 0.2;
+  } else if (player.position === 'RB') {
+    statScore = career.rushYards / 220 + career.rushTD * 0.9 + career.recYards / 450;
+  } else if (player.position === 'WR' || player.position === 'TE') {
+    statScore = career.recYards / 240 + career.recTD * 0.9 + career.receptions / 28;
+  } else if (player.position === 'K' || player.position === 'P') {
+    statScore = career.fgMade * 0.35;
+  } else {
+    statScore = career.tackles / 18 + career.sacks * 1.4 + career.defInt * 2.5;
+  }
+  const peakBonus = Math.max(0, peak - 78) * 3.1;
+  const longevity = career.seasonsPlayed * 2.1;
+  const ringBonus = career.rings * 14;
+  const proBowlBonus = (career.proBowls ?? 0) * 7;
+  return Math.round(statScore + peakBonus + longevity + ringBonus + proBowlBonus);
+}
+
+export function foldSeasonAndProcessRetirements(params: {
+  players: Player[];
+  teams: Team[];
+  retiredPlayers: RetiredPlayer[];
+  seasonYear: number;
+  championTeamId?: string;
+  proBowlPlayerIds?: string[];
+  releaseExpiringContracts?: boolean;
+  keepSeasonStats?: boolean;
+}): {
+  players: Player[];
+  retiredPlayers: RetiredPlayer[];
+  newlyRetired: RetiredPlayer[];
+  newlyInducted: RetiredPlayer[];
+  freeAgentsReleasedCount: number;
+  news: NewsItem[];
+} {
+  const {
+    players,
+    teams,
+    retiredPlayers,
+    seasonYear,
+    championTeamId,
+    proBowlPlayerIds = [],
+    releaseExpiringContracts = true,
+    keepSeasonStats = false,
+  } = params;
+  const teamAbbrMap = new Map<string, string>();
+  teams.forEach((t) => teamAbbrMap.set(t.id, t.abbr));
+  const proBowlSet = new Set(proBowlPlayerIds);
+
+  const keptPlayers: Player[] = [];
+  const newlyRetired: RetiredPlayer[] = [];
+  let freeAgentsReleasedCount = 0;
+
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    const prevCareer = p.careerStats ?? createEmptyCareerStats();
+    const wonRing = Boolean(championTeamId && p.teamId === championTeamId);
+    const madeProBowl = proBowlSet.has(p.id);
+    const updatedCareer: CareerStatTotals = {
+      seasonsPlayed: prevCareer.seasonsPlayed + (p.stats.gamesPlayed > 0 || p.teamId ? 1 : 0),
+      gamesPlayed: prevCareer.gamesPlayed + p.stats.gamesPlayed,
+      passYards: prevCareer.passYards + p.stats.passYards,
+      passTD: prevCareer.passTD + p.stats.passTD,
+      interceptions: prevCareer.interceptions + p.stats.interceptions,
+      rushYards: prevCareer.rushYards + p.stats.rushYards,
+      rushTD: prevCareer.rushTD + p.stats.rushTD,
+      recYards: prevCareer.recYards + p.stats.recYards,
+      recTD: prevCareer.recTD + p.stats.recTD,
+      receptions: prevCareer.receptions + p.stats.receptions,
+      tackles: prevCareer.tackles + p.stats.tackles,
+      sacks: prevCareer.sacks + p.stats.sacks,
+      defInt: prevCareer.defInt + p.stats.defInt,
+      fgMade: prevCareer.fgMade + p.stats.fgMade,
+      fgAtt: prevCareer.fgAtt + p.stats.fgAtt,
+      rings: prevCareer.rings + (wonRing ? 1 : 0),
+      proBowls: (prevCareer.proBowls ?? 0) + (madeProBowl ? 1 : 0),
+    };
+
+    const nextAge = p.age + 1;
+    const peakOvr = Math.max(p.peakOvr ?? p.ovr, p.ovr);
+
+    // Determine retirement threshold by position
+    let retireThreshold = 34;
+    if (p.position === 'QB' || p.position === 'K' || p.position === 'P') retireThreshold = 38;
+    else if (p.position === 'RB') retireThreshold = 31;
+    else if (p.position === 'WR' || p.position === 'CB') retireThreshold = 33;
+
+    let retireChance = 0;
+    if (nextAge >= retireThreshold + 4) retireChance = 1;
+    else if (nextAge >= retireThreshold) {
+      retireChance = 0.28 + (nextAge - retireThreshold) * 0.22 - (p.ovr >= 88 ? 0.14 : 0);
+    } else if (!p.teamId && nextAge >= 31 && p.ovr < 74) {
+      retireChance = 0.65;
+    }
+
+    if (Math.random() < retireChance) {
+      const hofScore = computeHofScore({ ...p, peakOvr }, updatedCareer);
+      if (peakOvr >= 76 || updatedCareer.seasonsPlayed >= 3) {
+        newlyRetired.push({
+          id: p.id,
+          name: p.name,
+          position: p.position,
+          lastTeamId: p.teamId,
+          lastTeamAbbr: p.teamId ? teamAbbrMap.get(p.teamId) ?? 'NFL' : 'FA',
+          retiredAge: p.age,
+          retiredSeasonYear: seasonYear,
+          eligibleSeasonYear: seasonYear + 5, // Mandatory 5-year retirement wait for Hall of Fame
+          peakOvr,
+          hofScore,
+          careerStats: updatedCareer,
+          isHallOfFamer: false,
+        });
+      }
+      continue;
+    }
+
+    // Age progression / regression
+    let ovrDelta = 0;
+    if (nextAge <= 25) ovrDelta = Math.random() < 0.62 ? 1 : 0;
+    else if (nextAge >= 31) ovrDelta = Math.random() < 0.68 ? -1 - (nextAge >= 34 ? 1 : 0) : 0;
+
+    const nextOvr = Math.max(64, Math.min(99, p.ovr + ovrDelta));
+
+    // Contract expiration -> Free Agency begins immediately after Super Bowl!
+    let nextTeamId = p.teamId;
+    let nextYearsLeft = Math.max(1, p.yearsLeft - 1);
+    let nextAsking = p.askingPrice;
+    if (releaseExpiringContracts && p.teamId && p.yearsLeft <= 1) {
+      // Keep top-tier 90+ franchise cornerstones on franchise tag / extension 65% of the time; others test Free Agency!
+      const franchiseKeepChance = p.ovr >= 91 ? 0.72 : p.ovr >= 85 ? 0.45 : 0.25;
+      if (Math.random() > franchiseKeepChance) {
+        nextTeamId = null;
+        nextYearsLeft = 1;
+        nextAsking = Math.max(1.2, Number((p.salary * (nextOvr >= 84 ? 1.05 : 0.88)).toFixed(1)));
+        freeAgentsReleasedCount++;
+      } else {
+        nextYearsLeft = 2;
+      }
+    }
+
+    keptPlayers.push({
+      ...p,
+      teamId: nextTeamId,
+      age: nextAge,
+      ovr: nextOvr,
+      peakOvr: Math.max(peakOvr, nextOvr),
+      yearsLeft: nextYearsLeft,
+      askingPrice: nextAsking,
+      suspensionWeeks: 0,
+      suspensionReason: undefined,
+      injuryWeeks: 0,
+      injuryType: undefined,
+      injurySeverity: undefined,
+      onInjuredReserve: false,
+      irMinimumReturnWeeks: 0,
+      careerStats: updatedCareer,
+      stats: keepSeasonStats
+        ? p.stats
+        : {
+            gamesPlayed: 0,
+            passYards: 0,
+            passTD: 0,
+            interceptions: 0,
+            rushYards: 0,
+            rushTD: 0,
+            recYards: 0,
+            recTD: 0,
+            receptions: 0,
+            tackles: 0,
+            sacks: 0,
+            defInt: 0,
+            fgMade: 0,
+            fgAtt: 0,
+          },
+    });
+  }
+
+  // Ensure every team maintains minimum positional depth across 100 seasons (UDFA replacements)
+  const requiredSlots: { pos: Position; minCount: number; baseOvr: number }[] = [
+    { pos: 'QB', minCount: 2, baseOvr: 73 },
+    { pos: 'RB', minCount: 2, baseOvr: 74 },
+    { pos: 'WR', minCount: 3, baseOvr: 74 },
+    { pos: 'TE', minCount: 1, baseOvr: 73 },
+    { pos: 'OL', minCount: 4, baseOvr: 74 },
+    { pos: 'DL', minCount: 3, baseOvr: 74 },
+    { pos: 'LB', minCount: 2, baseOvr: 74 },
+    { pos: 'CB', minCount: 2, baseOvr: 74 },
+    { pos: 'S', minCount: 2, baseOvr: 73 },
+    { pos: 'K', minCount: 1, baseOvr: 74 },
+  ];
+
+  const teamPosCounts = new Map<string, Partial<Record<Position, number>>>();
+  for (let i = 0; i < keptPlayers.length; i++) {
+    const p = keptPlayers[i];
+    if (!p.teamId) continue;
+    let counts = teamPosCounts.get(p.teamId);
+    if (!counts) {
+      counts = {};
+      teamPosCounts.set(p.teamId, counts);
+    }
+    counts[p.position] = (counts[p.position] ?? 0) + 1;
+  }
+
+  let udfaCounter = 1;
+  for (const t of teams) {
+    const counts = teamPosCounts.get(t.id) ?? {};
+    for (const req of requiredSlots) {
+      let have = counts[req.pos] ?? 0;
+      while (have < req.minCount) {
+        const fn = EXPANSION_FIRST_NAMES[(udfaCounter * 7 + t.abbr.charCodeAt(0)) % EXPANSION_FIRST_NAMES.length];
+        const ln = EXPANSION_LAST_NAMES[(udfaCounter * 11 + have) % EXPANSION_LAST_NAMES.length];
+        const ovr = req.baseOvr + (udfaCounter % 4);
+        keptPlayers.push({
+          id: `udfa_${seasonYear}_${t.abbr}_${req.pos}_${udfaCounter++}`,
+          name: `${fn} ${ln}`,
+          position: req.pos,
+          teamId: t.id,
+          age: 22 + (udfaCounter % 3),
+          jersey: ((udfaCounter * 13) % 89) + 10,
+          ovr,
+          peakOvr: ovr,
+          spd: req.pos === 'OL' || req.pos === 'DL' ? 72 : 86,
+          str: req.pos === 'OL' || req.pos === 'DL' ? 85 : 72,
+          awr: ovr - 2,
+          salary: 0.9,
+          yearsLeft: 2,
+          askingPrice: 1.0,
+          discipline: 88,
+          suspensionWeeks: 0,
+          totalSuspensions: 0,
+          stats: {
+            gamesPlayed: 0,
+            passYards: 0,
+            passTD: 0,
+            interceptions: 0,
+            rushYards: 0,
+            rushTD: 0,
+            recYards: 0,
+            recTD: 0,
+            receptions: 0,
+            tackles: 0,
+            sacks: 0,
+            defInt: 0,
+            fgMade: 0,
+            fgAtt: 0,
+          },
+          careerStats: createEmptyCareerStats(),
+        });
+        have++;
+      }
+    }
+  }
+
+  // Evaluate Hall of Fame eligibility (strictly requires 5+ years of retirement!)
+  const inductionYear = seasonYear + 1;
+  const allRetiredCombined = [...newlyRetired, ...retiredPlayers];
+  const eligibleCandidates = allRetiredCombined
+    .filter((r) => !r.isHallOfFamer && inductionYear >= r.eligibleSeasonYear && r.hofScore >= 115)
+    .sort((a, b) => b.hofScore - a.hofScore)
+    .slice(0, 4); // Up to 4 committee inductees per year
+
+  const inductedIds = new Set(eligibleCandidates.map((c) => c.id));
+  const newlyInducted: RetiredPlayer[] = [];
+
+  const updatedRetired = allRetiredCombined
+    .map((r) => {
+      if (inductedIds.has(r.id)) {
+        const inducted: RetiredPlayer = {
+          ...r,
+          isHallOfFamer: true,
+          hofInductedYear: inductionYear,
+        };
+        newlyInducted.push(inducted);
+        return inducted;
+      }
+      return r;
+    })
+    // Keep storage lean across 100 seasons: keep all HOFers + anyone within 6 years + top 150 retirees
+    .filter(
+      (r, idx) =>
+        r.isHallOfFamer ||
+        inductionYear - r.retiredSeasonYear <= 6 ||
+        (r.hofScore >= 90 && idx < 180)
+    );
+
+  const news: NewsItem[] = [];
+  if (freeAgentsReleasedCount > 0) {
+    news.push({
+      id: `news_fa_open_${seasonYear}`,
+      week: 1,
+      category: 'FREE_AGENCY',
+      headline: `Free Agency Opens: ${freeAgentsReleasedCount} Expiring Veterans Hit the Market`,
+      detail: 'Post-Super Bowl Free Agency is live! Sign unrestricted free agents before the March Combine and Draft.',
+    });
+  }
+
+  if (newlyInducted.length > 0) {
+    news.push({
+      id: `news_hof_class_${inductionYear}`,
+      week: 1,
+      category: 'HALL_OF_FAME',
+      headline: `${inductionYear} Pro Football Hall of Fame Class Elected!`,
+      detail: `After completing the mandatory 5-year retirement wait: ${newlyInducted
+        .map((c) => `${c.name} (${c.position})`)
+        .join(', ')} enter Canton.`,
+    });
+  }
+
+  const starRetirees = newlyRetired.filter((r) => r.peakOvr >= 86).slice(0, 4);
+  if (starRetirees.length > 0) {
+    news.push({
+      id: `news_ret_${seasonYear}`,
+      week: 1,
+      category: 'HALL_OF_FAME',
+      headline: `${seasonYear} Post-Super Bowl Retirements Announced`,
+      detail: `${starRetirees
+        .map((r) => `${r.name} (${r.position}, ${r.lastTeamAbbr})`)
+        .join(', ')} retire. Hall of Fame eligible in ${seasonYear + 5}.`,
+    });
+  }
+
+  return {
+    players: keptPlayers,
+    retiredPlayers: updatedRetired,
+    newlyRetired,
+    newlyInducted,
+    freeAgentsReleasedCount,
+    news,
+  };
+}
+
+export interface HalftimeStarArtist {
+  name: string;
+  genre: string;
+  popularity: number;
+  signatureSong: string;
+}
+
+export const HALFTIME_STAR_POOL: HalftimeStarArtist[] = [
+  { name: 'Kendrick Cole', genre: 'Hip-Hop', popularity: 98, signatureSong: 'Stadium Crown' },
+  { name: 'Aurelia Vane', genre: 'Pop / Synth', popularity: 97, signatureSong: 'Neon Midnight' },
+  { name: 'The Iron Silhouettes', genre: 'Arena Rock', popularity: 94, signatureSong: 'Thunder Over Canton' },
+  { name: 'Dante Vega', genre: 'R&B / Soul', popularity: 95, signatureSong: 'Gold Lights' },
+  { name: 'Sierra K.', genre: 'Pop / Dance', popularity: 96, signatureSong: 'Fourth Quarter Fire' },
+  { name: 'Colton Mercer', genre: 'Modern Country', popularity: 92, signatureSong: 'Friday Dust & Glory' },
+  { name: 'Zaylen Cross', genre: 'Trap / Hip-Hop', popularity: 95, signatureSong: 'Diamond Endzone' },
+  { name: 'Nova Eclipse', genre: 'Electronic / Pop', popularity: 93, signatureSong: 'Laser Horizon' },
+  { name: 'Jaxon Vance & Brass', genre: 'Funk / Brass', popularity: 91, signatureSong: 'Louisiana Heat' },
+  { name: 'Elena Solis', genre: 'Latin Pop', popularity: 96, signatureSong: 'Ritmo Mundial' },
+  { name: 'Kairo Sterling', genre: 'R&B / Pop', popularity: 94, signatureSong: 'Champagne Confetti' },
+  { name: 'Velvet Riot', genre: 'Alternative Rock', popularity: 90, signatureSong: 'Echoes in the Dome' },
+  { name: 'Maya Lin-Reyes', genre: 'Pop / Orchestral', popularity: 93, signatureSong: 'Skyline Anthem' },
+  { name: 'Big Atlas', genre: 'Southern Hip-Hop', popularity: 94, signatureSong: '808 Touchdown' },
+];
+
+export const HALFTIME_STAGE_THEMES = [
+  '360° Pyro & Synchronized Drone Dome',
+  'Retro Gold Marching Band & Brass',
+  'Floating Midfield LED Prism Stage',
+  'Symphonic Strings & Hologram Horizon',
+  'Midnight Neon Laser Extravaganza',
+];
+
+export function generateRandomHalftimeShow(seasonYear: number, locked = false): HalftimeShowConfig {
+  const pool = [...HALFTIME_STAR_POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const headliner = pool[0];
+  const guest1 = pool[1];
+  const guest2 = pool[2];
+  const stageTheme = HALFTIME_STAGE_THEMES[Math.floor(Math.random() * HALFTIME_STAGE_THEMES.length)];
+  const avgPop = (headliner.popularity + guest1.popularity + guest2.popularity) / 3;
+  const ratingBoost = Math.round((avgPop - 85) * 0.9);
+  const projectedViewersM = Number((112 + (avgPop - 88) * 2.4 + Math.random() * 6).toFixed(1));
+
+  return {
+    seasonYear,
+    headliner: headliner.name,
+    headlinerGenre: headliner.genre,
+    guestStars: [guest1.name, guest2.name],
+    stageTheme,
+    ratingBoost,
+    projectedViewersM,
+    locked,
+  };
+}
+
+export interface TeamSeasonRanking {
+  team: Team;
+  gp: number;
+  winPct: number;
+  ovrRating: number;
+  offRating: number;
+  defRating: number;
+  offRank: number;
+  defRank: number;
+  ovrRank: number;
+  pf: number;
+  pa: number;
+  diff: number;
+  ppg: number;
+  papg: number;
+  passYds: number;
+  rushYds: number;
+  totalYds: number;
+  offYpg: number;
+  passYpg: number;
+  rushYpg: number;
+  passTD: number;
+  rushTD: number;
+  passYdsAllowed: number;
+  rushYdsAllowed: number;
+  totalYdsAllowed: number;
+  defYpg: number;
+  defPassYpg: number;
+  defRushYpg: number;
+  boxGamesDefended: number;
+  sacks: number;
+  takeaways: number;
+}
+
+export function computeLeagueTeamRankings(
+  teams: Team[],
+  players: Player[],
+  schedule: ScheduledGame[]
+): TeamSeasonRanking[] {
+  const playerTeamMap = new Map<string, string>();
+  const offTotals = new Map<
+    string,
+    {
+      passYds: number;
+      rushYds: number;
+      passTD: number;
+      rushTD: number;
+      sacks: number;
+      takeaways: number;
+    }
+  >();
+  const defAllowed = new Map<
+    string,
+    {
+      passYdsAllowed: number;
+      rushYdsAllowed: number;
+      boxGamesDefended: number;
+    }
+  >();
+
+  for (let i = 0; i < teams.length; i++) {
+    const id = teams[i].id;
+    offTotals.set(id, {
+      passYds: 0,
+      rushYds: 0,
+      passTD: 0,
+      rushTD: 0,
+      sacks: 0,
+      takeaways: 0,
+    });
+    defAllowed.set(id, {
+      passYdsAllowed: 0,
+      rushYdsAllowed: 0,
+      boxGamesDefended: 0,
+    });
+  }
+
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    if (!p.teamId) continue;
+    playerTeamMap.set(p.id, p.teamId);
+    const agg = offTotals.get(p.teamId);
+    if (!agg) continue;
+    agg.passYds += p.stats.passYards;
+    agg.rushYds += p.stats.rushYards;
+    agg.passTD += p.stats.passTD;
+    agg.rushTD += p.stats.rushTD;
+    agg.sacks += p.stats.sacks;
+    agg.takeaways += p.stats.defInt;
+  }
+
+  for (let i = 0; i < schedule.length; i++) {
+    const g = schedule[i];
+    if (!g.played || g.isPreseason || !g.boxScore) continue;
+    let awayPass = 0;
+    let awayRush = 0;
+    let homePass = 0;
+    let homeRush = 0;
+
+    const entries = Object.values(g.boxScore);
+    for (let j = 0; j < entries.length; j++) {
+      const e = entries[j];
+      const tid = playerTeamMap.get(e.playerId);
+      if (tid === g.awayTeamId) {
+        awayPass += e.passYds;
+        awayRush += e.rushYds;
+      } else if (tid === g.homeTeamId) {
+        homePass += e.passYds;
+        homeRush += e.rushYds;
+      }
+    }
+
+    const homeDef = defAllowed.get(g.homeTeamId);
+    if (homeDef) {
+      homeDef.passYdsAllowed += awayPass;
+      homeDef.rushYdsAllowed += awayRush;
+      homeDef.boxGamesDefended += 1;
+    }
+    const awayDef = defAllowed.get(g.awayTeamId);
+    if (awayDef) {
+      awayDef.passYdsAllowed += homePass;
+      awayDef.rushYdsAllowed += homeRush;
+      awayDef.boxGamesDefended += 1;
+    }
+  }
+
+  const rows: TeamSeasonRanking[] = teams.map((team) => {
+    const agg = offTotals.get(team.id)!;
+    const defAgg = defAllowed.get(team.id)!;
+    const gp = team.wins + team.losses + team.ties;
+    const winPct = gp > 0 ? (team.wins + team.ties * 0.5) / gp : 0;
+    const rat = getTeamRatings(team, players);
+    const totalYds = agg.passYds + agg.rushYds;
+    const totalYdsAllowed = defAgg.passYdsAllowed + defAgg.rushYdsAllowed;
+    const bg = defAgg.boxGamesDefended;
+
+    return {
+      team,
+      gp,
+      winPct,
+      ovrRating: rat.ovr,
+      offRating: rat.off,
+      defRating: rat.def,
+      offRank: 1,
+      defRank: 1,
+      ovrRank: 1,
+      pf: team.pf,
+      pa: team.pa,
+      diff: team.pf - team.pa,
+      ppg: gp > 0 ? team.pf / gp : 0,
+      papg: gp > 0 ? team.pa / gp : 0,
+      passYds: agg.passYds,
+      rushYds: agg.rushYds,
+      totalYds,
+      offYpg: gp > 0 ? totalYds / gp : 0,
+      passYpg: gp > 0 ? agg.passYds / gp : 0,
+      rushYpg: gp > 0 ? agg.rushYds / gp : 0,
+      passTD: agg.passTD,
+      rushTD: agg.rushTD,
+      passYdsAllowed: defAgg.passYdsAllowed,
+      rushYdsAllowed: defAgg.rushYdsAllowed,
+      totalYdsAllowed,
+      defYpg: bg > 0 ? totalYdsAllowed / bg : 0,
+      defPassYpg: bg > 0 ? defAgg.passYdsAllowed / bg : 0,
+      defRushYpg: bg > 0 ? defAgg.rushYdsAllowed / bg : 0,
+      boxGamesDefended: bg,
+      sacks: agg.sacks,
+      takeaways: agg.takeaways,
+    };
+  });
+
+  const anyPlayed = rows.some((r) => r.gp > 0);
+
+  // Rank Offense (#1 = highest PPG / total YPG, or highest OFF OVR pre-kickoff)
+  const offOrder = [...rows].sort((a, b) => {
+    if (!anyPlayed) {
+      return b.offRating - a.offRating || b.ovrRating - a.ovrRating;
+    }
+    if ((b.gp > 0 ? 1 : 0) !== (a.gp > 0 ? 1 : 0)) return (b.gp > 0 ? 1 : 0) - (a.gp > 0 ? 1 : 0);
+    if (Math.abs(b.ppg - a.ppg) > 0.001) return b.ppg - a.ppg;
+    if (Math.abs(b.offYpg - a.offYpg) > 0.01) return b.offYpg - a.offYpg;
+    if (b.pf !== a.pf) return b.pf - a.pf;
+    return b.offRating - a.offRating;
+  });
+  offOrder.forEach((r, idx) => {
+    r.offRank = idx + 1;
+  });
+
+  // Rank Defense (#1 = lowest PAPG / lowest Yds Allowed, or highest DEF OVR pre-kickoff)
+  const defOrder = [...rows].sort((a, b) => {
+    if (!anyPlayed) {
+      return b.defRating - a.defRating || b.ovrRating - a.ovrRating;
+    }
+    if ((b.gp > 0 ? 1 : 0) !== (a.gp > 0 ? 1 : 0)) return (b.gp > 0 ? 1 : 0) - (a.gp > 0 ? 1 : 0);
+    if (Math.abs(a.papg - b.papg) > 0.001) return a.papg - b.papg;
+    if (a.boxGamesDefended > 0 && b.boxGamesDefended > 0 && Math.abs(a.defYpg - b.defYpg) > 0.01) {
+      return a.defYpg - b.defYpg;
+    }
+    const aDisrupt = a.takeaways * 2 + a.sacks;
+    const bDisrupt = b.takeaways * 2 + b.sacks;
+    if (bDisrupt !== aDisrupt) return bDisrupt - aDisrupt;
+    return b.defRating - a.defRating;
+  });
+  defOrder.forEach((r, idx) => {
+    r.defRank = idx + 1;
+  });
+
+  // Overall Team Power Rank
+  const ovrOrder = [...rows].sort((a, b) => {
+    if (!anyPlayed) {
+      return b.ovrRating - a.ovrRating;
+    }
+    if (Math.abs(b.winPct - a.winPct) > 0.0001) return b.winPct - a.winPct;
+    const aDiffPg = a.gp > 0 ? a.diff / a.gp : 0;
+    const bDiffPg = b.gp > 0 ? b.diff / b.gp : 0;
+    if (Math.abs(bDiffPg - aDiffPg) > 0.001) return bDiffPg - aDiffPg;
+    const rankSumDiff = a.offRank + a.defRank - (b.offRank + b.defRank);
+    if (rankSumDiff !== 0) return rankSumDiff;
+    return b.ovrRating - a.ovrRating;
+  });
+  ovrOrder.forEach((r, idx) => {
+    r.ovrRank = idx + 1;
+  });
+
+  return rows;
+}
 

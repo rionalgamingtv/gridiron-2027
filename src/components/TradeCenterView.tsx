@@ -490,6 +490,11 @@ export const TradeCenterView: React.FC<TradeCenterViewProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono-tabular">
                       {p.ovr} OVR · Age {p.age} · ${p.salary.toFixed(1)}M/yr
+                      {(p.injuryWeeks ?? 0) > 0 || p.onInjuredReserve ? (
+                        <span className="ml-1.5 text-orange-300 font-semibold">
+                          · {p.onInjuredReserve ? `IR (${p.injuryWeeks ?? 0}w)` : `Inj ${p.injuryWeeks}w`}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="text-right shrink-0 ml-2">
@@ -616,6 +621,11 @@ export const TradeCenterView: React.FC<TradeCenterViewProps> = ({
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono-tabular">
                         {p.ovr} OVR · Age {p.age} · ${p.salary.toFixed(1)}M/yr
+                        {(p.injuryWeeks ?? 0) > 0 || p.onInjuredReserve ? (
+                          <span className="ml-1.5 text-orange-300 font-semibold">
+                            · {p.onInjuredReserve ? `IR (${p.injuryWeeks ?? 0}w)` : `Inj ${p.injuryWeeks}w`}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                     <div className="text-right shrink-0 ml-2">

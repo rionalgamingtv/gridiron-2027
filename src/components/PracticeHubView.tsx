@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, Award, BookOpen, CheckCircle, Shield, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, Award, BookOpen, CheckCircle, Shield, Zap } from 'lucide-react';
 import { ScheduledGame, Team } from '../types/nfl';
 
 export type PracticeType = 'LIGHT_NO_PADS' | 'LIGHT_WITH_PADS' | 'TOUGH_NO_PADS' | 'TOUGH_WITH_PADS' | 'WALKTHROUGH' | 'FILM_REVIEW';
@@ -7,17 +7,22 @@ export type PracticeType = 'LIGHT_NO_PADS' | 'LIGHT_WITH_PADS' | 'TOUGH_NO_PADS'
 interface PracticeHubProps {
   userTeam: Team;
   userNextGame?: ScheduledGame | null;
-  onCompletePractice: (type: PracticeType, boostSummary: string) => void;
+  injuredCount?: number;
+  irCount?: number;
+  onCompletePractice: (type: PracticeType, boostSummary: string) => string | null | void;
 }
 
 export const PracticeHubView: React.FC<PracticeHubProps> = ({
   userTeam,
   userNextGame,
+  injuredCount = 0,
+  irCount = 0,
   onCompletePractice,
 }) => {
   const [selectedType, setSelectedType] = useState<PracticeType>('LIGHT_WITH_PADS');
   const [completedToday, setCompletedToday] = useState(false);
   const [lastResultMsg, setLastResultMsg] = useState<string | null>(null);
+  const [practiceInjuryMsg, setPracticeInjuryMsg] = useState<string | null>(null);
 
   const practiceOptions: {
     type: PracticeType;
@@ -35,7 +40,7 @@ export const PracticeHubView: React.FC<PracticeHubProps> = ({
       desc: 'Mental reps and non-contact positional drills to keep players fresh without wear and tear.',
       energyCost: 'Low Fatigue',
       injuryRisk: 'Minimal (0.5%)',
-      benefits: '+1% AWR & Sharpness, zero injury risk.',
+      benefits: '+1% AWR & Sharpness, minimal wear.',
     },
     {
       type: 'LIGHT_WITH_PADS',
@@ -101,7 +106,8 @@ export const PracticeHubView: React.FC<PracticeHubProps> = ({
 
     setCompletedToday(true);
     setLastResultMsg(summary);
-    onCompletePractice(selectedType, summary);
+    const injuryNote = onCompletePractice(selectedType, summary);
+    setPracticeInjuryMsg(typeof injuryNote === 'string' && injuryNote ? injuryNote : null);
   };
 
   return (
@@ -124,6 +130,11 @@ export const PracticeHubView: React.FC<PracticeHubProps> = ({
           <div className="font-display font-bold text-base text-amber-400">
             {userNextGame ? `Week ${userNextGame.week}` : 'Bye Week / Offseason'}
           </div>
+          {(injuredCount > 0 || irCount > 0) && (
+            <div className="text-[11px] text-orange-300 mt-0.5 tabular-nums">
+              Sideline Report: {injuredCount} Out · {irCount} On IR
+            </div>
+          )}
         </div>
       </div>
 
@@ -131,6 +142,13 @@ export const PracticeHubView: React.FC<PracticeHubProps> = ({
         <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/40 p-4 flex items-center gap-3 text-emerald-200">
           <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0" />
           <div className="text-sm font-medium">{lastResultMsg}</div>
+        </div>
+      )}
+
+      {practiceInjuryMsg && (
+        <div className="rounded-xl bg-red-950/40 border border-red-500/45 p-4 flex items-center gap-3 text-red-200">
+          <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+          <div className="text-sm font-medium">{practiceInjuryMsg}</div>
         </div>
       )}
 

@@ -1,8 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Search, ShieldAlert, UserMinus } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Flag,
+  HeartPulse,
+  Search,
+  ShieldAlert,
+  UserMinus,
+} from 'lucide-react';
 import { SALARY_CAP_2026 } from '../data/nfl2026Teams';
 import { Player, Position, SuspensionReason, Team } from '../types/nfl';
-import { calculateTeamPayroll } from '../utils/franchiseEngine';
+import {
+  calculateTeamPayroll,
+  canActivateFromInjuredReserve,
+  canMoveToInjuredReserve,
+  getPositionStarterId,
+  isPlayerUnavailable,
+} from '../utils/franchiseEngine';
 
 interface RosterCapViewProps {
   teams: Team[];
@@ -12,9 +27,13 @@ interface RosterCapViewProps {
   onRestructurePlayer: (playerId: string) => void;
   onSuspendPlayer: (playerId: string, weeks: number, reason: SuspensionReason) => void;
   onAppealSuspension: (playerId: string) => void;
+  onSetStarterOverride?: (teamId: string, position: Position, playerId: string) => void;
+  onMoveToIR?: (playerId: string) => void;
+  onActivateFromIR?: (playerId: string) => void;
 }
 
 const POS_FILTERS: ('ALL' | Position)[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K'];
+const ALL_POSITIONS: Position[] = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K', 'P'];
 
 export const RosterCapView: React.FC<RosterCapViewProps> = ({
   teams,
@@ -24,26 +43,55 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   onRestructurePlayer,
   onSuspendPlayer,
   onAppealSuspension,
+  onSetStarterOverride,
+  onMoveToIR,
+  onActivateFromIR,
 }) => {
   const [selectedTeamId, setSelectedTeamId] = useState<string>(userTeamId);
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'TEAM' | 'SUSPENSIONS'>('TEAM');
+  const [viewMode, setViewMode] = useState<'TEAM' | 'INJURIES' | 'SUSPENSIONS'>('TEAM');
+  const [injuryScope, setInjuryScope] = useState<'ALL' | 'USER' | 'IR'>('ALL');
   const [suspendModalPlayer, setSuspendModalPlayer] = useState<Player | null>(null);
   const [suspendReason, setSuspendReason] = useState<SuspensionReason>('Team Conduct Violation');
   const [suspendWeeks, setSuspendWeeks] = useState<number>(2);
+  const [starterNotice, setStarterNotice] = useState<string | null>(null);
 
   const activeTeam = teams.find((t) => t.id === selectedTeamId) ?? teams[0];
   const isUserTeam = activeTeam.id === userTeamId;
   const payroll = useMemo(() => calculateTeamPayroll(activeTeam, players), [activeTeam, players]);
 
+  const allTeamPlayers = useMemo(
+    () => players.filter((p) => p.teamId === activeTeam.id),
+    [players, activeTeam.id]
+  );
+
+  // Determine the currently flagged STARTER id for every position on activeTeam
+  const starterIdByPos = useMemo(() => {
+    const map: Partial<Record<Position, string>> = {};
+    for (const pos of ALL_POSITIONS) {
+      const sid = getPositionStarterId(activeTeam, pos, allTeamPlayers);
+      if (sid) map[pos] = sid;
+    }
+    return map;
+  }, [activeTeam, allTeamPlayers]);
+
+  const starterIdSet = useMemo(
+    () => new Set(Object.values(starterIdByPos).filter(Boolean) as string[]),
+    [starterIdByPos]
+  );
+
   const teamRoster = useMemo(() => {
-    return players
-      .filter((p) => p.teamId === activeTeam.id)
+    return allTeamPlayers
       .filter((p) => posFilter === 'ALL' || p.position === posFilter)
       .filter((p) => p.name.toLowerCase().includes(search.trim().toLowerCase()))
-      .sort((a, b) => b.ovr - a.ovr);
-  }, [players, activeTeam.id, posFilter, search]);
+      .sort((a, b) => {
+        const aStart = starterIdSet.has(a.id) ? 1 : 0;
+        const bStart = starterIdSet.has(b.id) ? 1 : 0;
+        if (a.position === b.position && aStart !== bStart) return bStart - aStart;
+        return b.ovr - a.ovr;
+      });
+  }, [allTeamPlayers, posFilter, search, starterIdSet]);
 
   const leagueSuspended = useMemo(() => {
     return players
@@ -51,7 +99,51 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
       .sort((a, b) => b.suspensionWeeks - a.suspensionWeeks);
   }, [players]);
 
+  const leagueInjured = useMemo(() => {
+    return players
+      .filter((p) => (p.injuryWeeks ?? 0) > 0 || Boolean(p.onInjuredReserve))
+      .sort((a, b) => {
+        const aIr = a.onInjuredReserve ? 1 : 0;
+        const bIr = b.onInjuredReserve ? 1 : 0;
+        if (aIr !== bIr) return bIr - aIr;
+        return (b.injuryWeeks ?? 0) - (a.injuryWeeks ?? 0);
+      });
+  }, [players]);
+
+  const userInjuredCount = useMemo(
+    () => leagueInjured.filter((p) => p.teamId === userTeamId).length,
+    [leagueInjured, userTeamId]
+  );
+
+  const activeTeamInjurySummary = useMemo(() => {
+    const out = allTeamPlayers.filter((p) => (p.injuryWeeks ?? 0) > 0 && !p.onInjuredReserve).length;
+    const ir = allTeamPlayers.filter((p) => Boolean(p.onInjuredReserve)).length;
+    const irEligible = allTeamPlayers.filter((p) => canMoveToInjuredReserve(p)).length;
+    const irReady = allTeamPlayers.filter((p) => canActivateFromInjuredReserve(p)).length;
+    return { out, ir, irEligible, irReady };
+  }, [allTeamPlayers]);
+
+  const filteredLeagueInjured = useMemo(() => {
+    if (injuryScope === 'USER') return leagueInjured.filter((p) => p.teamId === userTeamId);
+    if (injuryScope === 'IR') return leagueInjured.filter((p) => Boolean(p.onInjuredReserve));
+    return leagueInjured;
+  }, [leagueInjured, injuryScope, userTeamId]);
+
   const capPercent = Math.min(100, Math.round((payroll.totalCapUsed / SALARY_CAP_2026) * 100));
+
+  const handleActivateStarter = (player: Player) => {
+    if (!onSetStarterOverride || isPlayerUnavailable(player)) return;
+    const prevStarterId = starterIdByPos[player.position];
+    const prevStarter = prevStarterId ? allTeamPlayers.find((p) => p.id === prevStarterId) : undefined;
+    onSetStarterOverride(activeTeam.id, player.position, player.id);
+    if (prevStarter && prevStarter.id !== player.id) {
+      setStarterNotice(
+        `#${player.jersey} ${player.name} is now flagged as your starting ${player.position} (replaced #${prevStarter.jersey} ${prevStarter.name}). Click Set Starter on #${prevStarter.jersey} ${prevStarter.name} anytime to bring them back in.`
+      );
+    } else {
+      setStarterNotice(`#${player.jersey} ${player.name} is flagged as your active ${player.position} starter.`);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -59,15 +151,15 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display font-extrabold text-3xl text-white tracking-tight">
-            2026–2027 Roster &amp; Salary Cap
+            Roster, Depth Starters &amp; Salary Cap
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Inspect active depth charts, manage the ${SALARY_CAP_2026.toFixed(1)}M NFL salary cap, and monitor league discipline.
+            Flag active game starters, manage the ${SALARY_CAP_2026.toFixed(1)}M NFL salary cap, and monitor league discipline.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#131A26] border border-white/10 text-xs">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#131A26] border border-white/10 text-xs">
             <button
               onClick={() => setViewMode('TEAM')}
               className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap ${
@@ -75,6 +167,14 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
               }`}
             >
               Team Roster
+            </button>
+            <button
+              onClick={() => setViewMode('INJURIES')}
+              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap ${
+                viewMode === 'INJURIES' ? 'bg-orange-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Injury Report &amp; IR ({leagueInjured.length})
             </button>
             <button
               onClick={() => setViewMode('SUSPENSIONS')}
@@ -116,7 +216,10 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                 <label className="block text-xs text-slate-400 mb-1.5">Inspect Any NFL Franchise ({teams.length} Teams)</label>
                 <select
                   value={selectedTeamId}
-                  onChange={(e) => setSelectedTeamId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedTeamId(e.target.value);
+                    setStarterNotice(null);
+                  }}
                   className="w-full rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
                 >
                   {teams.map((t) => (
@@ -146,7 +249,7 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                     <div className="text-white font-semibold">${SALARY_CAP_2026.toFixed(1)}M</div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Starters</div>
+                    <div className="text-slate-400">Active Roster</div>
                     <div className="text-white font-semibold">${payroll.activeRosterSalary.toFixed(1)}M</div>
                   </div>
                   <div>
@@ -174,6 +277,52 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
               </div>
             </div>
           </div>
+
+          {(activeTeamInjurySummary.out > 0 || activeTeamInjurySummary.ir > 0) && (
+            <div className="rounded-lg bg-orange-950/30 border border-orange-500/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-orange-200">
+                <HeartPulse className="w-4 h-4 text-orange-400 shrink-0" />
+                <span>
+                  <span className="font-semibold text-white">{activeTeam.abbr} Medical Status:</span>{' '}
+                  {activeTeamInjurySummary.out} Injured Out · {activeTeamInjurySummary.ir} On Injured Reserve (IR)
+                  {isUserTeam && activeTeamInjurySummary.irEligible > 0 && (
+                    <span className="text-amber-300 font-semibold ml-2">
+                      · {activeTeamInjurySummary.irEligible} Severe Injury IR-Eligible
+                    </span>
+                  )}
+                  {isUserTeam && activeTeamInjurySummary.irReady > 0 && (
+                    <span className="text-emerald-300 font-semibold ml-2">
+                      · {activeTeamInjurySummary.irReady} Ready to Activate from IR
+                    </span>
+                  )}
+                </span>
+              </div>
+              <button
+                onClick={() => {
+                  setViewMode('INJURIES');
+                  setInjuryScope(isUserTeam ? 'USER' : 'ALL');
+                }}
+                className="text-orange-300 hover:text-white font-semibold whitespace-nowrap"
+              >
+                Open IR &amp; Medical Wire →
+              </button>
+            </div>
+          )}
+
+          {starterNotice && (
+            <div className="rounded-lg bg-emerald-950/40 border border-emerald-500/40 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-200">
+              <div className="flex items-center gap-2">
+                <Flag className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{starterNotice}</span>
+              </div>
+              <button
+                onClick={() => setStarterNotice(null)}
+                className="text-emerald-300 hover:text-white whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {/* Filter & Search Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -217,21 +366,47 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                     <th className="text-right py-3 px-3">Disc</th>
                     <th className="text-right py-3 px-3">Cap Hit</th>
                     <th className="text-right py-3 px-3">Yrs</th>
-                    <th className="text-left py-3 px-3">Status</th>
+                    <th className="text-left py-3 px-3">Depth / Status</th>
                     {isUserTeam && <th className="text-right py-3 px-4">Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {teamRoster.map((p) => {
                     const isSusp = p.suspensionWeeks > 0;
+                    const isOnIR = Boolean(p.onInjuredReserve);
+                    const injWeeks = p.injuryWeeks ?? 0;
+                    const isInjured = injWeeks > 0 || isOnIR;
+                    const irEligible = canMoveToInjuredReserve(p);
+                    const irReady = canActivateFromInjuredReserve(p);
+                    const isUnavailable = isPlayerUnavailable(p);
+                    const isStarter = !isUnavailable && starterIdSet.has(p.id);
                     return (
                       <tr
                         key={p.id}
-                        className="border-b border-white/5 hover:bg-white/[0.02] transition-colors"
+                        className={`border-b border-white/5 transition-colors ${
+                          isOnIR
+                            ? 'bg-rose-950/15 hover:bg-rose-950/25'
+                            : isStarter
+                              ? 'bg-emerald-950/15 hover:bg-emerald-950/25'
+                              : 'hover:bg-white/[0.02]'
+                        }`}
                       >
                         <td className="py-2.5 px-4">
-                          <div className="font-medium text-white">
-                            #{p.jersey} {p.name}
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-white">
+                              #{p.jersey} {p.name}
+                            </span>
+                            {isStarter && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold tracking-wide">
+                                <Flag className="w-2.5 h-2.5 fill-current" />
+                                STARTER
+                              </span>
+                            )}
+                            {isOnIR && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold tracking-wide">
+                                IR
+                              </span>
+                            )}
                           </div>
                           {p.stats.gamesPlayed > 0 && (
                             <div className="text-[11px] text-slate-400 font-mono-tabular">
@@ -261,8 +436,24 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                             <span className="text-red-400 font-medium">
                               Suspended {p.suspensionWeeks}w · {p.suspensionReason}
                             </span>
+                          ) : isOnIR ? (
+                            irReady ? (
+                              <span className="text-emerald-400 font-semibold">
+                                IR · Healthy &amp; Eligible to Activate
+                              </span>
+                            ) : (
+                              <span className="text-rose-300 font-medium">
+                                Injured Reserve · {injWeeks > 0 ? `${injWeeks}w inj` : 'Healed'} (Min {p.irMinimumReturnWeeks ?? 0}w) · {p.injuryType}
+                              </span>
+                            )
+                          ) : isInjured ? (
+                            <span className={injWeeks >= 4 ? 'text-rose-300 font-medium' : 'text-orange-300 font-medium'}>
+                              Out {injWeeks}w · {p.injuryType} ({p.injurySeverity})
+                            </span>
+                          ) : isStarter ? (
+                            <span className="text-emerald-400 font-semibold">Starter · Active</span>
                           ) : (
-                            <span className="text-emerald-400">Active</span>
+                            <span className="text-slate-400">Backup · Active</span>
                           )}
                         </td>
                         {isUserTeam && (
@@ -275,8 +466,69 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                                 >
                                   Appeal
                                 </button>
+                              ) : isOnIR ? (
+                                <>
+                                  {irReady && onActivateFromIR ? (
+                                    <button
+                                      onClick={() => onActivateFromIR(p.id)}
+                                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                                      title="Return healthy player from Injured Reserve to active roster"
+                                    >
+                                      Activate from IR
+                                    </button>
+                                  ) : (
+                                    <span className="px-2 py-1 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-mono-tabular">
+                                      IR ({Math.max(injWeeks, p.irMinimumReturnWeeks ?? 0)}w)
+                                    </span>
+                                  )}
+                                  <button
+                                    onClick={() => onCutPlayer(p.id)}
+                                    className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs inline-flex items-center gap-1"
+                                    title="Release player to Free Agency"
+                                  >
+                                    <UserMinus className="w-3 h-3" /> Cut
+                                  </button>
+                                </>
+                              ) : isInjured ? (
+                                <>
+                                  {irEligible && onMoveToIR ? (
+                                    <button
+                                      onClick={() => onMoveToIR(p.id)}
+                                      className="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600/45 border border-rose-500/45 text-rose-200 text-xs font-semibold"
+                                      title="Place severely injured player (4+ weeks) on Injured Reserve"
+                                    >
+                                      Place on IR
+                                    </button>
+                                  ) : (
+                                    <span className="px-2 py-1 rounded bg-orange-500/15 text-orange-300 text-xs font-mono-tabular">
+                                      Out {injWeeks}w
+                                    </span>
+                                  )}
+                                  <button
+                                    onClick={() => onCutPlayer(p.id)}
+                                    className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs inline-flex items-center gap-1"
+                                    title="Release player to Free Agency"
+                                  >
+                                    <UserMinus className="w-3 h-3" /> Cut
+                                  </button>
+                                </>
                               ) : (
                                 <>
+                                  {isStarter ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Starter
+                                    </span>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleActivateStarter(p)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors"
+                                      title={`Activate #${p.jersey} ${p.name} as starting ${p.position}`}
+                                    >
+                                      <Flag className="w-3 h-3" />
+                                      Set Starter
+                                    </button>
+                                  )}
                                   {p.salary >= 8 && (
                                     <button
                                       onClick={() => onRestructurePlayer(p.id)}
@@ -313,6 +565,157 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
             </div>
           </div>
         </>
+      ) : viewMode === 'INJURIES' ? (
+        /* LEAGUE INJURY REPORT & INJURED RESERVE (IR) */
+        <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Activity className="w-5 h-5 text-orange-400" />
+                <h2 className="font-display font-bold text-2xl text-white">
+                  NFL Medical Wire &amp; Injured Reserve (IR)
+                </h2>
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Injuries of 4+ weeks (Severe / Season-Ending) qualify for Injured Reserve (IR) with a mandatory 4-week minimum stay before activation.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0F17] border border-white/10 text-xs">
+              <button
+                onClick={() => setInjuryScope('ALL')}
+                className={`px-3 py-1.5 rounded font-medium whitespace-nowrap ${
+                  injuryScope === 'ALL' ? 'bg-orange-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All League ({leagueInjured.length})
+              </button>
+              <button
+                onClick={() => setInjuryScope('USER')}
+                className={`px-3 py-1.5 rounded font-medium whitespace-nowrap ${
+                  injuryScope === 'USER' ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                My Team ({userInjuredCount})
+              </button>
+              <button
+                onClick={() => setInjuryScope('IR')}
+                className={`px-3 py-1.5 rounded font-medium whitespace-nowrap ${
+                  injuryScope === 'IR' ? 'bg-rose-600 text-white font-semibold' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                On IR ({leagueInjured.filter((p) => Boolean(p.onInjuredReserve)).length})
+              </button>
+            </div>
+          </div>
+
+          {filteredLeagueInjured.length === 0 ? (
+            <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-8 text-center text-sm text-slate-400">
+              No active injuries or IR designations match this filter.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="border-b border-white/10 text-xs text-slate-400">
+                    <th className="text-left py-2.5">Player</th>
+                    <th className="text-left py-2.5">Team</th>
+                    <th className="text-left py-2.5">Pos / OVR</th>
+                    <th className="text-left py-2.5">Injury &amp; Severity</th>
+                    <th className="text-left py-2.5">Designation</th>
+                    <th className="text-right py-2.5">Recovery</th>
+                    <th className="text-right py-2.5">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredLeagueInjured.map((p) => {
+                    const team = teams.find((t) => t.id === p.teamId);
+                    const isUser = p.teamId === userTeamId;
+                    const irEligible = canMoveToInjuredReserve(p);
+                    const irReady = canActivateFromInjuredReserve(p);
+                    const injWks = p.injuryWeeks ?? 0;
+                    return (
+                      <tr key={p.id} className="border-b border-white/5">
+                        <td className="py-3 font-medium text-white">
+                          #{p.jersey} {p.name}
+                        </td>
+                        <td className="py-3 text-slate-300">{team ? `${team.city} ${team.name}` : 'Free Agent'}</td>
+                        <td className="py-3 font-mono-tabular text-xs text-slate-400">
+                          {p.position} · {p.ovr}
+                        </td>
+                        <td className="py-3 text-xs">
+                          <span className="text-white font-medium">{p.injuryType ?? 'Football Injury'}</span>
+                          <span
+                            className={`ml-2 font-semibold ${
+                              p.injurySeverity === 'Season-Ending' || p.injurySeverity === 'Severe'
+                                ? 'text-rose-400'
+                                : p.injurySeverity === 'Moderate'
+                                  ? 'text-orange-300'
+                                  : 'text-amber-300'
+                            }`}
+                          >
+                            ({p.injurySeverity ?? 'Moderate'})
+                          </span>
+                        </td>
+                        <td className="py-3 text-xs">
+                          {p.onInjuredReserve ? (
+                            <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-semibold">
+                              Injured Reserve (IR)
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-200 font-medium">
+                              Inactive / Out
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 text-right font-mono-tabular text-xs">
+                          {p.onInjuredReserve ? (
+                            irReady ? (
+                              <span className="text-emerald-400 font-semibold">Cleared</span>
+                            ) : (
+                              <span className="text-rose-300 font-semibold">
+                                {injWks}w inj · {p.irMinimumReturnWeeks ?? 0}w IR min
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-amber-400 font-semibold">{injWks} Weeks</span>
+                          )}
+                        </td>
+                        <td className="py-3 text-right whitespace-nowrap">
+                          {isUser ? (
+                            irReady && onActivateFromIR ? (
+                              <button
+                                onClick={() => onActivateFromIR(p.id)}
+                                className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                              >
+                                Activate from IR
+                              </button>
+                            ) : irEligible && onMoveToIR ? (
+                              <button
+                                onClick={() => onMoveToIR(p.id)}
+                                className="px-3 py-1 rounded bg-rose-600/30 hover:bg-rose-600/45 border border-rose-500/45 text-rose-200 text-xs font-semibold"
+                              >
+                                Place on IR
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">
+                                {p.onInjuredReserve ? 'Recovering on IR' : 'Day-to-Day / Week-to-Week'}
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-xs text-slate-500">
+                              {p.onInjuredReserve ? 'Club IR List' : 'Medical Out'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       ) : (
         /* LEAGUE SUSPENSIONS WIRE */
         <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">

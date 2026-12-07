@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BarChart3, ChevronRight, Search, Trophy } from 'lucide-react';
 import { LiveGameBoxEntry, Player, ScheduledGame, Team } from '../types/nfl';
+import { computeLeagueTeamRankings } from '../utils/franchiseEngine';
 
 interface GameStatsViewProps {
   teams: Team[];
@@ -15,7 +16,25 @@ interface GameStatsViewProps {
 
 type StatsSubTab = 'GAMES' | 'LEADERS' | 'TEAMS';
 type LeaderCategory = 'PASSING' | 'RUSHING' | 'RECEIVING' | 'DEFENSE' | 'KICKING';
-type TeamSortKey = 'pf' | 'pa' | 'diff' | 'passYds' | 'rushYds' | 'totalYds' | 'sacks' | 'takeaways';
+type TeamRankingMode = 'COMBINED' | 'OFFENSE' | 'DEFENSE';
+type TeamSortKey =
+  | 'ovrRank'
+  | 'offRank'
+  | 'defRank'
+  | 'ppg'
+  | 'papg'
+  | 'offYpg'
+  | 'passYpg'
+  | 'rushYpg'
+  | 'defYpg'
+  | 'defPassYpg'
+  | 'defRushYpg'
+  | 'pf'
+  | 'pa'
+  | 'diff'
+  | 'totalYds'
+  | 'sacks'
+  | 'takeaways';
 
 function formatWeekLabel(game: ScheduledGame): string {
   if (game.roundName) return game.roundName;
@@ -47,9 +66,10 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
   const [leaderSearch, setLeaderSearch] = useState('');
   const [leaderTeamFilter, setLeaderTeamFilter] = useState<string>('ALL');
 
+  const [teamRankMode, setTeamRankMode] = useState<TeamRankingMode>('COMBINED');
   const [teamSort, setTeamSort] = useState<{ key: TeamSortKey; desc: boolean }>({
-    key: 'pf',
-    desc: true,
+    key: 'ovrRank',
+    desc: false,
   });
 
   const teamMap = useMemo(() => {
@@ -212,71 +232,51 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
     return pool.slice(0, 30);
   }, [players, leaderCat, leaderSearch, leaderTeamFilter]);
 
-  // Team Season Offense & Defense Totals
+  // Team Season Offense & Defense Rankings across all franchises
+  const allTeamRankings = useMemo(
+    () => computeLeagueTeamRankings(teams, players, schedule),
+    [teams, players, schedule]
+  );
+
+  const userTeamRanking = useMemo(
+    () => allTeamRankings.find((r) => r.team.id === userTeamId) ?? allTeamRankings[0],
+    [allTeamRankings, userTeamId]
+  );
+
   const teamRankings = useMemo(() => {
-    const totals = new Map<
-      string,
-      {
-        passYds: number;
-        rushYds: number;
-        passTD: number;
-        rushTD: number;
-        sacks: number;
-        takeaways: number;
-      }
-    >();
-    for (let i = 0; i < teams.length; i++) {
-      totals.set(teams[i].id, {
-        passYds: 0,
-        rushYds: 0,
-        passTD: 0,
-        rushTD: 0,
-        sacks: 0,
-        takeaways: 0,
-      });
-    }
-    for (let i = 0; i < players.length; i++) {
-      const p = players[i];
-      if (!p.teamId) continue;
-      const t = totals.get(p.teamId);
-      if (!t) continue;
-      t.passYds += p.stats.passYards;
-      t.rushYds += p.stats.rushYards;
-      t.passTD += p.stats.passTD;
-      t.rushTD += p.stats.rushTD;
-      t.sacks += p.stats.sacks;
-      t.takeaways += p.stats.defInt;
-    }
-
-    const rows = teams.map((team) => {
-      const agg = totals.get(team.id)!;
-      const gp = team.wins + team.losses + team.ties;
-      return {
-        team,
-        gp,
-        pf: team.pf,
-        pa: team.pa,
-        diff: team.pf - team.pa,
-        passYds: agg.passYds,
-        rushYds: agg.rushYds,
-        totalYds: agg.passYds + agg.rushYds,
-        sacks: agg.sacks,
-        takeaways: agg.takeaways,
-      };
-    });
-
+    const rows = [...allTeamRankings];
     rows.sort((a, b) => {
       const diff = a[teamSort.key] - b[teamSort.key];
       return teamSort.desc ? -diff : diff;
     });
     return rows;
-  }, [teams, players, teamSort]);
+  }, [allTeamRankings, teamSort]);
 
   const toggleTeamSort = (key: TeamSortKey) => {
+    const ascDefault =
+      key === 'ovrRank' ||
+      key === 'offRank' ||
+      key === 'defRank' ||
+      key === 'papg' ||
+      key === 'pa' ||
+      key === 'defYpg' ||
+      key === 'defPassYpg' ||
+      key === 'defRushYpg';
     setTeamSort((prev) => ({
       key,
-      desc: prev.key === key ? !prev.desc : true,
+      desc: prev.key === key ? !prev.desc : !ascDefault,
     }));
+  };
+
+  const selectTeamRankMode = (mode: TeamRankingMode) => {
+    setTeamRankMode(mode);
+    if (mode === 'OFFENSE') {
+      setTeamSort({ key: 'offRank', desc: false });
+    } else if (mode === 'DEFENSE') {
+      setTeamSort({ key: 'defRank', desc: false });
+    } else {
+      setTeamSort({ key: 'ovrRank', desc: false });
+    }
   };
 
   // Summary KPIs for the top strip
@@ -374,13 +374,13 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
         </div>
       </div>
 
-      {/* EMPTY STATE */}
-      {playedGames.length === 0 ? (
+      {/* EMPTY STATE (for Box Scores / Leaders before Week 1 finishes; Team Rankings always available) */}
+      {playedGames.length === 0 && subTab !== 'TEAMS' ? (
         <div className="rounded-xl bg-[#131A26] border border-white/10 p-10 text-center space-y-3">
           <BarChart3 className="w-10 h-10 text-amber-400 mx-auto" />
           <h2 className="font-display font-bold text-2xl text-white">No Completed Games Yet</h2>
           <p className="text-sm text-slate-400 max-w-md mx-auto">
-            Play your Week 1 matchup or simulate a week to populate full game box scores, quarter breakdowns, and league stat leaders.
+            Play your Week 1 matchup or simulate a week to populate full game box scores, quarter breakdowns, and league stat leaders. You can already preview Offense &amp; Defense team rankings in the Team Rankings tab.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
@@ -1086,92 +1086,334 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display font-bold text-xl text-white">Team Offense &amp; Defense Rankings</h2>
-              <p className="text-xs text-slate-400">Click any column header to sort across all {teams.length} franchises.</p>
-            </div>
-          </div>
+        <div className="space-y-4">
+          {/* User Team Season Offense & Defense Ranking Summary */}
+          {userTeamRanking && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-4 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] text-amber-400 font-semibold">
+                    {userTeamRanking.team.abbr} OFFENSE RANKING
+                  </div>
+                  <div className="font-display font-extrabold text-3xl text-white tabular-nums mt-0.5">
+                    #{userTeamRanking.offRank}{' '}
+                    <span className="text-sm font-normal text-slate-400">of {teams.length}</span>
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono-tabular mt-0.5">
+                    {userTeamRanking.gp > 0
+                      ? `${userTeamRanking.ppg.toFixed(1)} PPG · ${userTeamRanking.offYpg.toFixed(0)} YPG`
+                      : `Pre-Kickoff · ${userTeamRanking.offRating} OFF OVR`}
+                  </div>
+                </div>
+                <button
+                  onClick={() => selectTeamRankMode('OFFENSE')}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-white/10 hover:border-amber-400 text-xs text-slate-200 font-semibold whitespace-nowrap"
+                >
+                  View Offense →
+                </button>
+              </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-white/10 text-slate-400">
-                  <th className="text-left py-2 pr-3 font-semibold">#</th>
-                  <th className="text-left py-2 pr-4 font-semibold">Team</th>
-                  <th className="text-right py-2 px-2 font-mono-tabular">W-L</th>
-                  {(
-                    [
-                      ['pf', 'PF'],
-                      ['pa', 'PA'],
-                      ['diff', 'DIFF'],
-                      ['passYds', 'PASS YDS'],
-                      ['rushYds', 'RUSH YDS'],
-                      ['totalYds', 'TOT YDS'],
-                      ['sacks', 'SACKS'],
-                      ['takeaways', 'INT'],
-                    ] as [TeamSortKey, string][]
-                  ).map(([key, label]) => (
-                    <th key={key} className="text-right py-2 px-2">
-                      <button
-                        onClick={() => toggleTeamSort(key)}
-                        className={`font-mono-tabular hover:text-white transition-colors ${
-                          teamSort.key === key ? 'text-amber-400 font-bold' : ''
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {teamRankings.map((row, idx) => {
-                  const isMine = row.team.id === userTeamId;
-                  return (
-                    <tr key={row.team.id} className={`hover:bg-white/[0.03] ${isMine ? 'bg-amber-500/[0.06]' : ''}`}>
-                      <td className="py-2 pr-3 font-mono-tabular tabular-nums text-slate-400">{idx + 1}</td>
-                      <td className="py-2 pr-4 font-semibold text-white">
-                        {row.team.city} {row.team.name}{' '}
-                        <span className="text-slate-500 text-[11px] font-normal">· {row.team.abbr}</span>
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
-                        {row.team.wins}-{row.team.losses}{row.team.ties > 0 ? `-${row.team.ties}` : ''}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white font-semibold">
-                        {row.pf}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
-                        {row.pa}
-                      </td>
-                      <td
-                        className={`text-right py-2 px-2 font-mono-tabular tabular-nums font-semibold ${
-                          row.diff > 0 ? 'text-emerald-400' : row.diff < 0 ? 'text-red-400' : 'text-slate-400'
-                        }`}
-                      >
-                        {row.diff > 0 ? `+${row.diff}` : row.diff}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
-                        {row.passYds.toLocaleString()}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
-                        {row.rushYds.toLocaleString()}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-amber-400 font-semibold">
-                        {row.totalYds.toLocaleString()}
-                      </td>
-                      <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
-                        {row.sacks}
-                      </td>
-                      <td className="text-right py-2 pl-2 font-mono-tabular tabular-nums text-emerald-400">
-                        {row.takeaways}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+              <div className="rounded-xl bg-[#131A26] border border-sky-500/35 p-4 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] text-sky-400 font-semibold">
+                    {userTeamRanking.team.abbr} DEFENSE RANKING
+                  </div>
+                  <div className="font-display font-extrabold text-3xl text-white tabular-nums mt-0.5">
+                    #{userTeamRanking.defRank}{' '}
+                    <span className="text-sm font-normal text-slate-400">of {teams.length}</span>
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono-tabular mt-0.5">
+                    {userTeamRanking.gp > 0
+                      ? `${userTeamRanking.papg.toFixed(1)} PAPG · ${userTeamRanking.boxGamesDefended > 0 ? `${userTeamRanking.defYpg.toFixed(0)} YPG Allowed` : `${userTeamRanking.sacks} SCK · ${userTeamRanking.takeaways} INT`}`
+                      : `Pre-Kickoff · ${userTeamRanking.defRating} DEF OVR`}
+                  </div>
+                </div>
+                <button
+                  onClick={() => selectTeamRankMode('DEFENSE')}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-white/10 hover:border-sky-400 text-xs text-slate-200 font-semibold whitespace-nowrap"
+                >
+                  View Defense →
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-[#131A26] border border-white/10 p-4 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] text-emerald-400 font-semibold">
+                    {userTeamRanking.team.abbr} POWER RANKING
+                  </div>
+                  <div className="font-display font-extrabold text-3xl text-white tabular-nums mt-0.5">
+                    #{userTeamRanking.ovrRank}{' '}
+                    <span className="text-sm font-normal text-slate-400">of {teams.length}</span>
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono-tabular mt-0.5">
+                    {userTeamRanking.team.wins}-{userTeamRanking.team.losses}
+                    {userTeamRanking.team.ties > 0 ? `-${userTeamRanking.team.ties}` : ''} · DIFF{' '}
+                    {userTeamRanking.diff >= 0 ? `+${userTeamRanking.diff}` : userTeamRanking.diff}
+                  </div>
+                </div>
+                <button
+                  onClick={() => selectTeamRankMode('COMBINED')}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-white/10 hover:border-white/30 text-xs text-slate-200 font-semibold whitespace-nowrap"
+                >
+                  All Teams
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-xl text-white">
+                  {teamRankMode === 'OFFENSE'
+                    ? `Season Offense Rankings (All ${teams.length} Teams)`
+                    : teamRankMode === 'DEFENSE'
+                      ? `Season Defense Rankings (All ${teams.length} Teams)`
+                      : `Team Offense & Defense Rankings (All ${teams.length} Teams)`}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {teamRankMode === 'OFFENSE'
+                    ? 'Ranked #1 to #32+ by Points Per Game, Total Yards/Game, and Roster Offense Rating.'
+                    : teamRankMode === 'DEFENSE'
+                      ? 'Ranked #1 to #32+ by Fewest Points Allowed/Game, Yards Allowed/Game, and Takeaways.'
+                      : 'Live season OFF Rank (#1 highest scoring) and DEF Rank (#1 fewest points allowed). Click any column header to sort.'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1 bg-[#0B0F17] p-1 rounded-lg border border-white/10 text-xs">
+                {(
+                  [
+                    ['COMBINED', 'Combined Off & Def'],
+                    ['OFFENSE', 'Offense Rank'],
+                    ['DEFENSE', 'Defense Rank'],
+                  ] as [TeamRankingMode, string][]
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    onClick={() => selectTeamRankMode(mode)}
+                    className={`px-3 py-1.5 rounded-md font-semibold whitespace-nowrap transition-colors ${
+                      teamRankMode === mode ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-white/10 text-slate-400">
+                    <th className="text-left py-2 pr-3 font-semibold">#</th>
+                    <th className="text-left py-2 pr-4 font-semibold">Team</th>
+                    <th className="text-right py-2 px-2 font-mono-tabular">W-L</th>
+                    {teamRankMode === 'COMBINED' &&
+                      (
+                        [
+                          ['ovrRank', 'PWR RK'],
+                          ['offRank', 'OFF RK'],
+                          ['defRank', 'DEF RK'],
+                          ['ppg', 'PPG'],
+                          ['papg', 'PAPG'],
+                          ['offYpg', 'OFF YPG'],
+                          ['defYpg', 'DEF YPG'],
+                          ['diff', 'DIFF'],
+                          ['sacks', 'SCK'],
+                          ['takeaways', 'INT'],
+                        ] as [TeamSortKey, string][]
+                      ).map(([key, label]) => (
+                        <th key={key} className="text-right py-2 px-2">
+                          <button
+                            onClick={() => toggleTeamSort(key)}
+                            className={`font-mono-tabular hover:text-white transition-colors whitespace-nowrap ${
+                              teamSort.key === key ? 'text-amber-400 font-bold' : ''
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        </th>
+                      ))}
+                    {teamRankMode === 'OFFENSE' &&
+                      (
+                        [
+                          ['offRank', 'OFF RK'],
+                          ['ppg', 'PPG'],
+                          ['offYpg', 'TOT YPG'],
+                          ['passYpg', 'PASS YPG'],
+                          ['rushYpg', 'RUSH YPG'],
+                          ['pf', 'PF'],
+                          ['totalYds', 'TOT YDS'],
+                        ] as [TeamSortKey, string][]
+                      ).map(([key, label]) => (
+                        <th key={key} className="text-right py-2 px-2">
+                          <button
+                            onClick={() => toggleTeamSort(key)}
+                            className={`font-mono-tabular hover:text-white transition-colors whitespace-nowrap ${
+                              teamSort.key === key ? 'text-amber-400 font-bold' : ''
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        </th>
+                      ))}
+                    {teamRankMode === 'DEFENSE' &&
+                      (
+                        [
+                          ['defRank', 'DEF RK'],
+                          ['papg', 'PAPG'],
+                          ['defYpg', 'YDS ALWD/G'],
+                          ['defPassYpg', 'PASS ALWD/G'],
+                          ['defRushYpg', 'RUSH ALWD/G'],
+                          ['pa', 'PA'],
+                          ['sacks', 'SCK'],
+                          ['takeaways', 'INT'],
+                        ] as [TeamSortKey, string][]
+                      ).map(([key, label]) => (
+                        <th key={key} className="text-right py-2 px-2">
+                          <button
+                            onClick={() => toggleTeamSort(key)}
+                            className={`font-mono-tabular hover:text-white transition-colors whitespace-nowrap ${
+                              teamSort.key === key ? 'text-sky-400 font-bold' : ''
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        </th>
+                      ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {teamRankings.map((row, idx) => {
+                    const isMine = row.team.id === userTeamId;
+                    const rankBadgeClass = (rk: number) =>
+                      rk <= 5
+                        ? 'text-emerald-400 font-bold'
+                        : rk <= 12
+                          ? 'text-amber-400 font-semibold'
+                          : rk >= Math.max(20, teams.length - 7)
+                            ? 'text-red-400'
+                            : 'text-slate-300';
+                    return (
+                      <tr key={row.team.id} className={`hover:bg-white/[0.03] ${isMine ? 'bg-amber-500/[0.08]' : ''}`}>
+                        <td className="py-2 pr-3 font-mono-tabular tabular-nums text-slate-400">{idx + 1}</td>
+                        <td className="py-2 pr-4 font-semibold text-white whitespace-nowrap">
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className="w-5 h-4 rounded text-[9px] font-display font-bold flex items-center justify-center text-white shrink-0"
+                              style={{ backgroundColor: row.team.primaryColor }}
+                            >
+                              {row.team.abbr}
+                            </span>
+                            <span>
+                              {row.team.city} {row.team.name}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300 whitespace-nowrap">
+                          {row.team.wins}-{row.team.losses}
+                          {row.team.ties > 0 ? `-${row.team.ties}` : ''}
+                        </td>
+
+                        {teamRankMode === 'COMBINED' && (
+                          <>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white font-semibold">
+                              #{row.ovrRank}
+                            </td>
+                            <td className={`text-right py-2 px-2 font-mono-tabular tabular-nums ${rankBadgeClass(row.offRank)}`}>
+                              #{row.offRank}
+                            </td>
+                            <td className={`text-right py-2 px-2 font-mono-tabular tabular-nums ${rankBadgeClass(row.defRank)}`}>
+                              #{row.defRank}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white">
+                              {row.gp > 0 ? row.ppg.toFixed(1) : `${row.offRating} OVR`}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.gp > 0 ? row.papg.toFixed(1) : `${row.defRating} OVR`}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-amber-400">
+                              {row.gp > 0 ? row.offYpg.toFixed(0) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-sky-400">
+                              {row.boxGamesDefended > 0 ? row.defYpg.toFixed(0) : '—'}
+                            </td>
+                            <td
+                              className={`text-right py-2 px-2 font-mono-tabular tabular-nums font-semibold ${
+                                row.diff > 0 ? 'text-emerald-400' : row.diff < 0 ? 'text-red-400' : 'text-slate-400'
+                              }`}
+                            >
+                              {row.diff > 0 ? `+${row.diff}` : row.diff}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.sacks}
+                            </td>
+                            <td className="text-right py-2 pl-2 font-mono-tabular tabular-nums text-emerald-400">
+                              {row.takeaways}
+                            </td>
+                          </>
+                        )}
+
+                        {teamRankMode === 'OFFENSE' && (
+                          <>
+                            <td className={`text-right py-2 px-2 font-mono-tabular tabular-nums ${rankBadgeClass(row.offRank)}`}>
+                              #{row.offRank}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white font-semibold">
+                              {row.gp > 0 ? row.ppg.toFixed(1) : `${row.offRating} OVR`}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-amber-400 font-semibold">
+                              {row.gp > 0 ? row.offYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.gp > 0 ? row.passYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.gp > 0 ? row.rushYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-200">
+                              {row.pf}
+                            </td>
+                            <td className="text-right py-2 pl-2 font-mono-tabular tabular-nums text-slate-400">
+                              {row.totalYds.toLocaleString()}
+                            </td>
+                          </>
+                        )}
+
+                        {teamRankMode === 'DEFENSE' && (
+                          <>
+                            <td className={`text-right py-2 px-2 font-mono-tabular tabular-nums ${rankBadgeClass(row.defRank)}`}>
+                              #{row.defRank}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white font-semibold">
+                              {row.gp > 0 ? row.papg.toFixed(1) : `${row.defRating} OVR`}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-sky-400 font-semibold">
+                              {row.boxGamesDefended > 0 ? row.defYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.boxGamesDefended > 0 ? row.defPassYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                              {row.boxGamesDefended > 0 ? row.defRushYpg.toFixed(1) : '—'}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-200">
+                              {row.pa}
+                            </td>
+                            <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-amber-400">
+                              {row.sacks}
+                            </td>
+                            <td className="text-right py-2 pl-2 font-mono-tabular tabular-nums text-emerald-400 font-semibold">
+                              {row.takeaways}
+                            </td>
+                          </>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

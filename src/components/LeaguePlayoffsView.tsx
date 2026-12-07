@@ -1,42 +1,60 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Newspaper, Play, Trophy } from 'lucide-react';
+import { Award, Calendar, CheckCircle2, Newspaper, Play, Trophy } from 'lucide-react';
 import { TROPHY_IMAGE_URL } from '../data/nfl2026Teams';
-import { ChampionRecord, NewsItem, Player, SavedLiveGameState, ScheduledGame, Team } from '../types/nfl';
-import { computeConferenceSeeds, getTeamRatings } from '../utils/franchiseEngine';
+import {
+  ChampionRecord,
+  NewsItem,
+  Player,
+  ProBowlSeasonRecord,
+  SavedLiveGameState,
+  ScheduledGame,
+  Team,
+} from '../types/nfl';
+import { computeConferenceSeeds, computeLeagueTeamRankings, getTeamRatings } from '../utils/franchiseEngine';
 
 interface LeaguePlayoffsViewProps {
   teams: Team[];
   players: Player[];
   userTeamId: string;
+  seasonYear: number;
   currentWeek: number;
   schedule: ScheduledGame[];
   news: NewsItem[];
   champions: ChampionRecord[];
+  proBowlBySeason: ProBowlSeasonRecord[];
   pausedGame?: SavedLiveGameState | null;
   onPlayGame: (game: ScheduledGame) => void;
   onSimGame: (game: ScheduledGame) => void;
   onAdvanceWeek: () => void;
   onStartNewSeason: () => void;
+  onToggleProBowlPlayer?: (seasonYear: number, playerId: string) => void;
 }
 
-type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'PLAYOFFS' | 'NEWS';
+type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'PLAYOFFS' | 'PRO_BOWL' | 'NEWS';
 
 export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
   teams,
   players,
   userTeamId,
+  seasonYear,
   currentWeek,
   schedule,
   news,
   champions,
+  proBowlBySeason,
   pausedGame,
   onPlayGame,
   onSimGame,
   onAdvanceWeek,
   onStartNewSeason,
+  onToggleProBowlPlayer,
 }) => {
-  const [tab, setTab] = useState<LeagueTab>(currentWeek >= 19 ? 'PLAYOFFS' : 'PLAYOFFS');
+  const [tab, setTab] = useState<LeagueTab>('PLAYOFFS');
   const [selectedWeek, setSelectedWeek] = useState<number>(currentWeek);
+  const [selectedProBowlYear, setSelectedProBowlYear] = useState<number>(
+    proBowlBySeason[0]?.seasonYear ?? seasonYear
+  );
+  const [ballotSearch, setBallotSearch] = useState('');
 
   const teamMap = useMemo(() => {
     const m = new Map<string, Team>();
@@ -46,6 +64,13 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
 
   const afcSeeds = useMemo(() => computeConferenceSeeds(teams, 'AFC'), [teams]);
   const nfcSeeds = useMemo(() => computeConferenceSeeds(teams, 'NFC'), [teams]);
+  const teamRankMap = useMemo(() => {
+    const map = new Map<string, { offRank: number; defRank: number; ovrRank: number }>();
+    computeLeagueTeamRankings(teams, players, schedule).forEach((r) => {
+      map.set(r.team.id, { offRank: r.offRank, defRank: r.defRank, ovrRank: r.ovrRank });
+    });
+    return map;
+  }, [teams, players, schedule]);
 
   const weekGames = useMemo(
     () => schedule.filter((g) => g.week === selectedWeek),
@@ -85,7 +110,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
             onClick={onStartNewSeason}
             className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
           >
-            Begin 2027–2028 Offseason &amp; New Season
+            Continue to Post-Super Bowl Free Agency →
           </button>
         ) : (
           <button
@@ -102,6 +127,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
         {(
           [
             ['PLAYOFFS', 'Playoffs & Super Bowl'],
+            ['PRO_BOWL', `Pro Bowl Honors (${proBowlBySeason.length})`],
             ['STANDINGS', `${teams.length}-Team Standings`],
             ['SCHEDULE', 'Weekly Schedule'],
             ['NEWS', `League Wire (${news.length})`],
@@ -318,12 +344,15 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
                           <th className="text-right py-2 px-2">W</th>
                           <th className="text-right py-2 px-2">L</th>
                           <th className="text-right py-2 px-2">T</th>
+                          <th className="text-right py-2 px-2">OFF RK</th>
+                          <th className="text-right py-2 px-2">DEF RK</th>
                           <th className="text-right py-2 px-4">DIFF</th>
                         </tr>
                       </thead>
                       <tbody>
                         {divTeams.map((t) => {
                           const rat = getTeamRatings(t, players);
+                          const rk = teamRankMap.get(t.id);
                           const diff = t.pf - t.pa;
                           return (
                             <tr
@@ -339,6 +368,12 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
                               <td className="py-2 px-2 text-right font-mono-tabular text-white">{t.wins}</td>
                               <td className="py-2 px-2 text-right font-mono-tabular text-slate-300">{t.losses}</td>
                               <td className="py-2 px-2 text-right font-mono-tabular text-slate-400">{t.ties}</td>
+                              <td className="py-2 px-2 text-right font-mono-tabular text-amber-300">
+                                {rk ? `#${rk.offRank}` : '—'}
+                              </td>
+                              <td className="py-2 px-2 text-right font-mono-tabular text-sky-300">
+                                {rk ? `#${rk.defRank}` : '—'}
+                              </td>
                               <td
                                 className={`py-2 px-4 text-right font-mono-tabular ${
                                   diff >= 0 ? 'text-emerald-400' : 'text-red-400'
@@ -436,6 +471,155 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
         </div>
       )}
 
+      {/* PRO BOWL HONORS (GAME RETIRED, PLAYERS STILL CHOSEN) */}
+      {tab === 'PRO_BOWL' && (() => {
+        const activeRecord =
+          proBowlBySeason.find((r) => r.seasonYear === selectedProBowlYear) ?? proBowlBySeason[0] ?? null;
+        const selectedIds = new Set(activeRecord?.selections.map((s) => s.playerId) ?? []);
+        const q = ballotSearch.trim().toLowerCase();
+        const ballotCandidates = players
+          .filter((p) => p.teamId !== null && (!q || p.name.toLowerCase().includes(q)))
+          .sort((a, b) => b.ovr - a.ovr)
+          .slice(0, 24);
+
+        return (
+          <div className="space-y-5">
+            <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs text-amber-400 font-semibold flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5" />
+                  PRO BOWL GAME RETIRED · ANNUAL PLAYER HONORS
+                </div>
+                <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                  Annual AFC &amp; NFC Pro Bowl Selections
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  The on-field Pro Bowl exhibition game has been retired from the NFL calendar, while the league and fans still elect Pro Bowl players every season for career legacy and Hall of Fame voting.
+                </p>
+              </div>
+              {proBowlBySeason.length > 0 && (
+                <select
+                  value={activeRecord?.seasonYear ?? seasonYear}
+                  onChange={(e) => setSelectedProBowlYear(Number(e.target.value))}
+                  className="rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-xs text-white"
+                >
+                  {proBowlBySeason.map((rec) => (
+                    <option key={rec.seasonYear} value={rec.seasonYear}>
+                      {rec.seasonYear} Pro Bowl Class ({rec.selections.length} Players)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {!activeRecord ? (
+              <div className="rounded-xl bg-[#131A26] border border-white/10 p-8 text-center space-y-2">
+                <Award className="w-8 h-8 text-amber-400 mx-auto" />
+                <div className="font-display font-bold text-xl text-white">
+                  {seasonYear} Pro Bowl Voting Opens After Week 18
+                </div>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  Finish the 18-week regular season or Super Bowl to reveal this season&apos;s AFC &amp; NFC Pro Bowl selections.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {(['AFC', 'NFC'] as const).map((conf) => {
+                    const list = activeRecord.selections.filter((s) => s.conference === conf);
+                    return (
+                      <div key={conf} className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                          <h3 className="font-display font-bold text-xl text-white">
+                            {activeRecord.seasonYear} {conf} Pro Bowl Roster
+                          </h3>
+                          <span className="text-xs font-mono-tabular text-amber-400">
+                            {list.length} Selected
+                          </span>
+                        </div>
+                        <div className="divide-y divide-white/5 max-h-[380px] overflow-y-auto">
+                          {list.map((s) => (
+                            <div
+                              key={s.playerId}
+                              className="py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="font-mono-tabular font-bold text-amber-400 w-7">
+                                  {s.position}
+                                </span>
+                                <span className="font-mono-tabular text-slate-400 w-9">{s.teamAbbr}</span>
+                                <span className="font-semibold text-white truncate">{s.playerName}</span>
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="font-mono-tabular text-slate-400">{s.statSummary}</span>
+                                <span className="font-mono-tabular font-bold text-emerald-400">{s.ovr}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {onToggleProBowlPlayer && activeRecord.seasonYear === proBowlBySeason[0]?.seasonYear && (
+                  <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display font-bold text-lg text-white">
+                          Choose / Customize {activeRecord.seasonYear} Pro Bowl Players
+                        </h3>
+                        <p className="text-xs text-slate-400">
+                          Click any active player to add or remove their Pro Bowl selection for {activeRecord.seasonYear}.
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        value={ballotSearch}
+                        onChange={(e) => setBallotSearch(e.target.value)}
+                        placeholder="Search player to add/remove..."
+                        className="rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 w-60"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 max-h-[260px] overflow-y-auto">
+                      {ballotCandidates.map((p) => {
+                        const picked = selectedIds.has(p.id);
+                        const tm = p.teamId ? teamMap.get(p.teamId) : null;
+                        return (
+                          <button
+                            key={p.id}
+                            onClick={() => onToggleProBowlPlayer(activeRecord.seasonYear, p.id)}
+                            className={`text-left rounded-lg px-3 py-2 border text-xs flex items-center justify-between transition-colors ${
+                              picked
+                                ? 'bg-amber-500/15 border-amber-400 text-white'
+                                : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:border-white/30'
+                            }`}
+                          >
+                            <div className="min-w-0 pr-2">
+                              <div className="font-semibold truncate">
+                                {p.position} {p.name}
+                              </div>
+                              <div className="text-[11px] text-slate-400 font-mono-tabular">
+                                {tm?.abbr ?? 'FA'} · {p.ovr} OVR
+                              </div>
+                            </div>
+                            {picked ? (
+                              <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+                            ) : (
+                              <span className="text-[11px] text-amber-400 font-semibold shrink-0">+ Pick</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* LEAGUE WIRE */}
       {tab === 'NEWS' && (
         <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
@@ -456,15 +640,17 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
                       className={
                         item.category === 'SUSPENSION'
                           ? 'text-red-400 font-semibold'
-                          : item.category === 'OWNER'
-                            ? 'text-sky-400 font-semibold'
-                            : item.category === 'EXPANSION'
-                              ? 'text-amber-400 font-semibold'
-                              : item.category === 'TRADE'
-                                ? 'text-purple-400 font-semibold'
-                                : item.category === 'DRAFT'
-                                  ? 'text-amber-300 font-semibold'
-                                  : 'text-emerald-400 font-semibold'
+                          : item.category === 'INJURY'
+                            ? 'text-orange-400 font-semibold'
+                            : item.category === 'OWNER'
+                              ? 'text-sky-400 font-semibold'
+                              : item.category === 'EXPANSION'
+                                ? 'text-amber-400 font-semibold'
+                                : item.category === 'TRADE'
+                                  ? 'text-purple-400 font-semibold'
+                                  : item.category === 'DRAFT'
+                                    ? 'text-amber-300 font-semibold'
+                                    : 'text-emerald-400 font-semibold'
                       }
                     >
                       {item.category}
