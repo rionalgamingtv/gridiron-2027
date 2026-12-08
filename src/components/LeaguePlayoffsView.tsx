@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Award, Calendar, CheckCircle2, Newspaper, Play, Trophy } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, Calendar, CheckCircle2, Newspaper, Play, Shuffle, Trophy } from 'lucide-react';
 import { TROPHY_IMAGE_URL } from '../data/nfl2026Teams';
 import {
   ChampionRecord,
@@ -8,9 +8,15 @@ import {
   ProBowlSeasonRecord,
   SavedLiveGameState,
   ScheduledGame,
+  SeasonAwardsRecord,
   Team,
 } from '../types/nfl';
-import { computeConferenceSeeds, computeLeagueTeamRankings, getTeamRatings } from '../utils/franchiseEngine';
+import {
+  computeConferenceSeeds,
+  computeLeagueTeamRankings,
+  getTeamRatings,
+  selectSeasonAwards,
+} from '../utils/franchiseEngine';
 
 interface LeaguePlayoffsViewProps {
   teams: Team[];
@@ -22,15 +28,18 @@ interface LeaguePlayoffsViewProps {
   news: NewsItem[];
   champions: ChampionRecord[];
   proBowlBySeason: ProBowlSeasonRecord[];
+  seasonAwards: SeasonAwardsRecord[];
+  initialTab?: LeagueTab;
   pausedGame?: SavedLiveGameState | null;
   onPlayGame: (game: ScheduledGame) => void;
   onSimGame: (game: ScheduledGame) => void;
   onAdvanceWeek: () => void;
   onStartNewSeason: () => void;
   onToggleProBowlPlayer?: (seasonYear: number, playerId: string) => void;
+  onRandomizeSchedule?: () => void;
 }
 
-type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'PLAYOFFS' | 'PRO_BOWL' | 'NEWS';
+type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'PLAYOFFS' | 'AWARDS' | 'PRO_BOWL' | 'NEWS';
 
 export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
   teams,
@@ -42,17 +51,28 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
   news,
   champions,
   proBowlBySeason,
+  seasonAwards,
+  initialTab,
   pausedGame,
   onPlayGame,
   onSimGame,
   onAdvanceWeek,
   onStartNewSeason,
   onToggleProBowlPlayer,
+  onRandomizeSchedule,
 }) => {
-  const [tab, setTab] = useState<LeagueTab>('PLAYOFFS');
+  const [tab, setTab] = useState<LeagueTab>(initialTab ?? 'PLAYOFFS');
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab]);
   const [selectedWeek, setSelectedWeek] = useState<number>(currentWeek);
   const [selectedProBowlYear, setSelectedProBowlYear] = useState<number>(
     proBowlBySeason[0]?.seasonYear ?? seasonYear
+  );
+  const [selectedAwardsYear, setSelectedAwardsYear] = useState<number>(
+    seasonAwards[0]?.seasonYear ?? seasonYear
   );
   const [ballotSearch, setBallotSearch] = useState('');
 
@@ -76,6 +96,16 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
     () => schedule.filter((g) => g.week === selectedWeek),
     [schedule, selectedWeek]
   );
+
+  const weekByeTeams = useMemo(() => {
+    if (selectedWeek > 18) return [];
+    const activeIds = new Set<string>();
+    weekGames.forEach((g) => {
+      activeIds.add(g.homeTeamId);
+      activeIds.add(g.awayTeamId);
+    });
+    return teams.filter((t) => !activeIds.has(t.id));
+  }, [selectedWeek, weekGames, teams]);
 
   const playoffGames = useMemo(
     () => schedule.filter((g) => g.week >= 19),
@@ -127,6 +157,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
         {(
           [
             ['PLAYOFFS', 'Playoffs & Super Bowl'],
+            ['AWARDS', `Season Awards (${seasonAwards.length})`],
             ['PRO_BOWL', `Pro Bowl Honors (${proBowlBySeason.length})`],
             ['STANDINGS', `${teams.length}-Team Standings`],
             ['SCHEDULE', 'Weekly Schedule'],
@@ -397,6 +428,28 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
       {/* WEEKLY SCHEDULE */}
       {tab === 'SCHEDULE' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#131A26] border border-white/10 px-4 py-3">
+            <div className="text-xs text-slate-300">
+              Schedules &amp; bye weeks automatically randomize every new season.
+            </div>
+            {onRandomizeSchedule && (
+              <button
+                type="button"
+                onClick={onRandomizeSchedule}
+                disabled={currentWeek > 1 || schedule.some((g) => g.played && !g.isPlayoff)}
+                title={
+                  currentWeek > 1 || schedule.some((g) => g.played && !g.isPlayoff)
+                    ? 'Available in Week 1 before regular-season games are played (next full randomization occurs automatically next season)'
+                    : 'Re-roll all 18 weeks of matchups and bye weeks'
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 border border-amber-400/35 text-amber-300 text-xs font-semibold"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                Randomize {seasonYear} Schedule &amp; Bye Weeks
+              </button>
+            )}
+          </div>
+
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
             {Array.from({ length: Math.max(18, currentWeek) }, (_, i) => i + 1).map((w) => (
@@ -415,6 +468,26 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
               </button>
             ))}
           </div>
+
+          {selectedWeek <= 18 && weekByeTeams.length > 0 && (
+            <div className="rounded-xl bg-[#131A26] border border-white/10 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-amber-400">
+                Week {selectedWeek} Bye Teams ({weekByeTeams.length}):
+              </span>
+              {weekByeTeams.map((t) => (
+                <span
+                  key={t.id}
+                  className={`px-2 py-0.5 rounded font-mono-tabular ${
+                    t.id === userTeamId
+                      ? 'bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold'
+                      : 'bg-[#0B0F17] border border-white/10 text-slate-300'
+                  }`}
+                >
+                  {t.abbr} · {t.city} {t.name}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {weekGames.map((g) => {
@@ -616,6 +689,103 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
                 )}
               </>
             )}
+          </div>
+        );
+      })()}
+
+      {/* SEASON AWARDS & PROGRESSION REWARDS (MVP, COTY, OPOY, DPOY, OROY, DROY) */}
+      {tab === 'AWARDS' && (() => {
+        const livePreview = selectSeasonAwards(teams, players, seasonYear, false);
+        const hasCurrentFinalized = seasonAwards.some((r) => r.seasonYear === seasonYear);
+        const availableRecords: SeasonAwardsRecord[] = hasCurrentFinalized
+          ? seasonAwards
+          : [livePreview, ...seasonAwards];
+        const activeRecord =
+          availableRecords.find((r) => r.seasonYear === selectedAwardsYear) ?? availableRecords[0];
+
+        return (
+          <div className="space-y-5">
+            <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5" />
+                  {activeRecord.finalized
+                    ? `${activeRecord.seasonYear} Official AP & NFL Season Honors · Rewards Applied`
+                    : `${activeRecord.seasonYear} Live Regular-Season Award Race · Locks After Week 18`}
+                </div>
+                <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                  NFL Season Awards &amp; Progression Rewards
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Winners receive permanent rating &amp; awareness breakouts, Hall of Fame legacy bonuses, and Coach of the Year franchise capital + fan interest boosts when Week 18 concludes.
+                </p>
+              </div>
+              <select
+                value={activeRecord.seasonYear}
+                onChange={(e) => setSelectedAwardsYear(Number(e.target.value))}
+                className="rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-2 text-xs text-white font-mono-tabular"
+              >
+                {availableRecords.map((rec) => (
+                  <option key={rec.seasonYear} value={rec.seasonYear}>
+                    {rec.seasonYear} {rec.finalized ? 'Official Winners' : 'Projected Leaders'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {activeRecord.awards.map((item) => {
+                const tm = teamMap.get(item.teamId);
+                const isUserClub = item.teamId === userTeamId;
+                return (
+                  <div
+                    key={item.award}
+                    className={`rounded-xl bg-[#131A26] border overflow-hidden flex flex-col justify-between ${
+                      isUserClub ? 'border-amber-400/60' : 'border-white/10'
+                    }`}
+                  >
+                    <div
+                      className="h-1 w-full"
+                      style={{ backgroundColor: tm?.primaryColor ?? '#F59E0B' }}
+                    />
+                    <div className="p-5 space-y-3 flex-1 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular uppercase tracking-wider">
+                          <span className="text-amber-400 font-bold">{item.shortLabel}</span>
+                          <span className="text-slate-400">
+                            {activeRecord.finalized ? 'Winner' : 'Leader'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">{item.title}</div>
+                        <div className="font-display font-extrabold text-2xl text-white mt-2">
+                          {item.recipientName}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 text-xs">
+                          <span
+                            className="px-2 py-0.5 rounded font-display font-bold text-white"
+                            style={{ backgroundColor: tm?.primaryColor ?? '#1E293B' }}
+                          >
+                            {item.teamAbbr}
+                          </span>
+                          <span className="text-slate-300 font-medium">
+                            {item.roleOrPos} · {item.teamName}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-white/10 space-y-1.5">
+                        <div className="text-xs font-mono-tabular text-slate-200">
+                          {item.statSummary}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-emerald-400 font-semibold">
+                          Reward: {item.rewardSummary}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         );
       })()}

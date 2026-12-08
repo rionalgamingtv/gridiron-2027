@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, CheckCircle2, Globe2, PlusCircle, Rocket, Trash2 } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Globe2, Palette, PlusCircle, Rocket, Trash2 } from 'lucide-react';
 import { RELOCATION_CITIES } from '../data/nfl2026Teams';
 import {
   Conference,
@@ -9,6 +9,7 @@ import {
   StadiumStyle,
   Team,
 } from '../types/nfl';
+import { CreateTeamBuilder } from './CreateTeamBuilder';
 
 interface ExpansionHubViewProps {
   teams: Team[];
@@ -55,6 +56,7 @@ export const ExpansionHubView: React.FC<ExpansionHubViewProps> = ({
   const [stadiumStyle, setStadiumStyle] = useState<StadiumStyle>('MODERN_DOME');
 
   // Official NFL Entry Timing: 0 = Immediate (current season), 1/2/3 = Future offseason year
+  const [builderMode, setBuilderMode] = useState<'PRESET' | 'CUSTOM'>('PRESET');
   const [entryMode, setEntryMode] = useState<'NOW' | 'FUTURE'>('NOW');
   const [futureYearOffset, setFutureYearOffset] = useState<number>(1);
   const [takeControlOnJoin, setTakeControlOnJoin] = useState<boolean>(true);
@@ -155,7 +157,49 @@ export const ExpansionHubView: React.FC<ExpansionHubViewProps> = ({
         </div>
       )}
 
-      {/* Main Grid */}
+      {/* Switcher: Preset Markets vs Custom Create-A-Team */}
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#131A26] border border-white/10 w-fit">
+        <button
+          type="button"
+          onClick={() => setBuilderMode('PRESET')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            builderMode === 'PRESET' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Globe2 className="w-3.5 h-3.5" />
+          Curated Markets (16 Cities)
+        </button>
+        <button
+          type="button"
+          onClick={() => setBuilderMode('CUSTOM')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            builderMode === 'CUSTOM' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          Create-A-Team Studio (City · State · Colors)
+        </button>
+      </div>
+
+      {builderMode === 'CUSTOM' ? (
+        <CreateTeamBuilder
+          existingTeams={teams}
+          pendingExpansions={pendingExpansions}
+          seasonYear={seasonYear}
+          currentWeek={currentWeek}
+          mode="EXPANSION_HUB"
+          onCreateTeam={({ spec, entryMode: em, takeControl }) => {
+            if (em === 'NOW') {
+              onAddExpansionNow(spec, takeControl);
+              setToast(`${spec.city}, ${spec.region} ${spec.teamName} (${spec.abbr}) officially joined the NFL!`);
+            } else {
+              onScheduleExpansion(spec);
+              setToast(`${spec.city} ${spec.teamName} scheduled to enter in ${spec.entrySeasonYear}–${spec.entrySeasonYear + 1}!`);
+            }
+          }}
+        />
+      ) : (
+      /* Main Grid */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Non-NFL City Selection */}
         <div className="lg:col-span-6 rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
@@ -429,6 +473,7 @@ export const ExpansionHubView: React.FC<ExpansionHubViewProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Scheduled Future Expansions & Active Expansion Franchises */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

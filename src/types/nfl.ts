@@ -29,6 +29,8 @@ export interface PlayerSeasonStats {
   gamesPlayed: number;
   passYards: number;
   passTD: number;
+  completions: number;
+  attempts: number;
   interceptions: number;
   rushYards: number;
   rushTD: number;
@@ -47,6 +49,8 @@ export interface CareerStatTotals {
   gamesPlayed: number;
   passYards: number;
   passTD: number;
+  completions: number;
+  attempts: number;
   interceptions: number;
   rushYards: number;
   rushTD: number;
@@ -60,6 +64,10 @@ export interface CareerStatTotals {
   fgAtt: number;
   rings: number;
   proBowls?: number;
+  mvps?: number;
+  opoy?: number;
+  dpoy?: number;
+  roys?: number;
 }
 
 export interface Player {
@@ -91,13 +99,23 @@ export interface Player {
   onInjuredReserve?: boolean;
   irMinimumReturnWeeks?: number; // NFL 4-week IR minimum countdown
   totalInjuries?: number;
+  rookieSeasonYear?: number;
+  awardsWon?: { seasonYear: number; award: SeasonAwardCategory }[];
   stats: PlayerSeasonStats;
   careerStats?: CareerStatTotals;
 }
 
 export type InjurySeverity = 'Minor' | 'Moderate' | 'Severe' | 'Season-Ending';
 
-export type CoachRole = 'HC' | 'OC' | 'DC';
+export type CoachRole = 'GM' | 'HC' | 'OC' | 'DC' | 'STC' | 'QBC';
+
+export type CoachBackground =
+  | 'NFL Veteran'
+  | 'NFL Assistant'
+  | 'College HC'
+  | 'College Coordinator'
+  | 'Front Office Exec'
+  | 'Personnel Scout';
 
 export interface Coach {
   id: string;
@@ -109,6 +127,11 @@ export interface Coach {
   salary: number; // $M per year
   yearsLeft: number;
   specialty: string;
+  background?: CoachBackground;
+  pedigree?: string;
+  careerWins?: number;
+  careerLosses?: number;
+  awardsWon?: { seasonYear: number; award: SeasonAwardCategory }[];
 }
 
 export type StadiumStyle = 'CLASSIC_BOWL' | 'MODERN_DOME' | 'WATERFRONT';
@@ -131,6 +154,7 @@ export interface Stadium {
 export interface Team {
   id: string;
   city: string;
+  state?: string;
   name: string;
   abbr: string;
   conference: Conference;
@@ -139,9 +163,12 @@ export interface Team {
   secondaryColor: string;
   stadium: Stadium;
   coaches: {
+    gm?: Coach;
     hc: Coach;
     oc: Coach;
     dc: Coach;
+    stc?: Coach;
+    qbc?: Coach;
   };
   starterOverrideIds?: Partial<Record<Position, string>>;
   wins: number;
@@ -150,6 +177,8 @@ export interface Team {
   pf: number;
   pa: number;
   ownerFunds: number; // $M cash on hand
+  ownerName?: string;
+  ownershipSharePct?: number;
   ticketPrice: number; // $ avg ticket
   concessionPrice: number; // $ avg bundle
   fanInterest: number; // 0-100
@@ -157,6 +186,37 @@ export interface Team {
   relocatedFrom?: string;
   isExpansion?: boolean;
   joinedSeasonYear?: number;
+}
+
+export interface BillionaireBuyer {
+  id: string;
+  name: string;
+  title: string;
+  industry: string;
+  netWorthB: number;
+  bidMultiplier: number;
+  headquarters: string;
+  pitch: string;
+  relocationCommitment: string;
+}
+
+export interface FranchiseSaleRecord {
+  teamId: string;
+  teamName: string;
+  buyerName: string;
+  salePriceB: number;
+  seasonYear: number;
+}
+
+export interface OwnerCareerState {
+  personalWealthB: number; // Personal billionaire wealth from franchise sales ($B)
+  seasonsOwned: number;
+  franchisesSold: FranchiseSaleRecord[];
+  status: 'ACTIVE' | 'POST_SALE_CHOICE' | 'RETIRED';
+  lastSoldTeamId?: string;
+  lastSoldTeamName?: string;
+  lastBuyerName?: string;
+  lastSalePriceB?: number;
 }
 
 export interface PendingExpansion {
@@ -271,6 +331,36 @@ export interface ProBowlSeasonRecord {
   selections: ProBowlSelection[];
 }
 
+export type SeasonAwardCategory =
+  | 'MVP'
+  | 'COACH_OF_THE_YEAR'
+  | 'OPOY'
+  | 'DPOY'
+  | 'OROY'
+  | 'DROY';
+
+export interface SeasonAwardRecipient {
+  award: SeasonAwardCategory;
+  title: string;
+  shortLabel: string;
+  recipientId: string;
+  recipientName: string;
+  recipientType: 'PLAYER' | 'COACH';
+  roleOrPos: string;
+  teamId: string;
+  teamAbbr: string;
+  teamName: string;
+  statSummary: string;
+  rewardSummary: string;
+  score: number;
+}
+
+export interface SeasonAwardsRecord {
+  seasonYear: number;
+  awards: SeasonAwardRecipient[];
+  finalized: boolean;
+}
+
 export interface DraftHostCity {
   city: string;
   state: string;
@@ -373,6 +463,8 @@ export interface LiveGameBoxEntry {
   pos: Position;
   passYds: number;
   passTD: number;
+  completions?: number;
+  attempts?: number;
   intThrown: number;
   rushYds: number;
   rushTD: number;

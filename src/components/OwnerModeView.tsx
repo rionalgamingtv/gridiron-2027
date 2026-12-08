@@ -1,14 +1,29 @@
-import React, { useState } from 'react';
-import { Building2, DollarSign, Hammer, MapPin, UserCheck, UserX } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Briefcase, Building2, CheckCircle2, DollarSign, Hammer, MapPin, Search, ShieldCheck, UserCheck, UserX } from 'lucide-react';
 import {
   AVAILABLE_COACHES,
+  BILLIONAIRE_BUYERS,
+  OWNER_BOARDROOM_IMAGE,
   RELOCATION_CITIES,
   STADIUM_BLUEPRINTS,
 } from '../data/nfl2026Teams';
-import { Coach, CoachRole, RelocationCity, StadiumStyle, Team } from '../types/nfl';
+import {
+  BillionaireBuyer,
+  Coach,
+  CoachRole,
+  OwnerCareerState,
+  Player,
+  RelocationCity,
+  StadiumStyle,
+  Team,
+} from '../types/nfl';
+import { COACH_ROLE_META, calculateFranchiseValuationB, getCoachByRole } from '../utils/franchiseEngine';
 
 interface OwnerModeViewProps {
   team: Team;
+  players: Player[];
+  championshipsWon: number;
+  ownerCareer: OwnerCareerState;
   onUpdatePricing: (ticketPrice: number, concessionPrice: number) => void;
   onFireCoach: (role: CoachRole) => void;
   onHireCoach: (coach: Coach) => void;
@@ -30,21 +45,85 @@ interface OwnerModeViewProps {
     newStadiumName: string;
     stadiumStyle: StadiumStyle;
   }) => void;
+  onSellFranchise: (buyer: BillionaireBuyer, salePriceB: number) => void;
 }
 
-type OwnerTab = 'FINANCES' | 'COACHES' | 'STADIUM' | 'RELOCATE';
+type OwnerTab = 'FINANCES' | 'COACHES' | 'STADIUM' | 'RELOCATE' | 'SELL_FRANCHISE';
+type CandidateSourceFilter = 'ALL' | 'COLLEGE' | 'NFL_EXEC';
+
+const STAFF_ROLES_ORDER: CoachRole[] = ['GM', 'HC', 'OC', 'DC', 'STC', 'QBC'];
+
+const isCollegeBackground = (c: Coach) =>
+  c.background === 'College HC' || c.background === 'College Coordinator';
 
 export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
   team,
+  players,
+  championshipsWon,
+  ownerCareer,
   onUpdatePricing,
   onFireCoach,
   onHireCoach,
   onUpgradeStadiumModule,
   onBuildNewStadium,
   onRelocateTeam,
+  onSellFranchise,
 }) => {
   const [tab, setTab] = useState<OwnerTab>('COACHES');
-  const [hireRoleFilter, setHireRoleFilter] = useState<CoachRole>('HC');
+  const [hireRoleFilter, setHireRoleFilter] = useState<CoachRole>('GM');
+  const [sourceFilter, setSourceFilter] = useState<CandidateSourceFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'OVR' | 'SALARY'>('OVR');
+  const [confirmBuyerId, setConfirmBuyerId] = useState<string | null>(null);
+  const marketSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const franchiseValuationB = useMemo(
+    () => calculateFranchiseValuationB(team, players, championshipsWon),
+    [team, players, championshipsWon]
+  );
+
+  const roleCandidateCounts = useMemo(() => {
+    const counts: Record<CoachRole, number> = {
+      GM: 0,
+      HC: 0,
+      OC: 0,
+      DC: 0,
+      STC: 0,
+      QBC: 0,
+    };
+    AVAILABLE_COACHES.forEach((c) => {
+      counts[c.role] = (counts[c.role] ?? 0) + 1;
+    });
+    return counts;
+  }, []);
+
+  const filteredCandidates = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return AVAILABLE_COACHES.filter((c) => {
+      if (c.role !== hireRoleFilter) return false;
+      if (sourceFilter === 'COLLEGE' && !isCollegeBackground(c)) return false;
+      if (sourceFilter === 'NFL_EXEC' && isCollegeBackground(c)) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.scheme.toLowerCase().includes(q) ||
+        c.specialty.toLowerCase().includes(q) ||
+        (c.pedigree ?? '').toLowerCase().includes(q) ||
+        (c.background ?? '').toLowerCase().includes(q)
+      );
+    }).sort((a, b) => (sortBy === 'OVR' ? b.ovr - a.ovr : a.salary - b.salary));
+  }, [hireRoleFilter, sourceFilter, searchQuery, sortBy]);
+
+  const totalStaffPayroll = useMemo(
+    () => STAFF_ROLES_ORDER.reduce((sum, r) => sum + getCoachByRole(team, r).salary, 0),
+    [team]
+  );
+
+  const jumpToRoleMarket = (role: CoachRole) => {
+    setHireRoleFilter(role);
+    setSourceFilter('ALL');
+    marketSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // New Stadium Builder State
   const [selectedBlueprint, setSelectedBlueprint] = useState(STADIUM_BLUEPRINTS[0]);
@@ -87,18 +166,27 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Owner Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Madden 27 Owner Executive Header */}
+      <div className="rounded-xl bg-[#111722] border border-white/10 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display font-extrabold text-3xl text-white tracking-tight">
+          <div className="text-[11px] font-mono-tabular uppercase tracking-widest text-amber-400 font-semibold">
+            {team.ownerName ?? 'Team Ownership'} · {team.ownershipSharePct ?? 100}% EQUITY STAKE
+          </div>
+          <h1 className="font-display font-extrabold text-3xl text-white tracking-tight mt-0.5">
             Owner Front Office: {team.city} {team.name}
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Hire &amp; fire coaches, upgrade or build new stadiums, manage ticket pricing, or relocate to non-NFL cities.
+            Hire &amp; fire coaches, commission stadiums, relocate markets, or sell the franchise to vetted billionaire buyers.
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#131A26] border border-white/10 px-5 py-3 flex items-center gap-6">
+        <div className="rounded-xl bg-[#0A0F17] border border-white/10 px-5 py-3 flex flex-wrap items-center gap-6">
+          <div>
+            <div className="text-xs text-slate-400">Club Valuation</div>
+            <div className="font-display font-extrabold text-2xl text-amber-400 tabular-nums">
+              ${franchiseValuationB.toFixed(2)}B
+            </div>
+          </div>
           <div>
             <div className="text-xs text-slate-400">Owner Funds</div>
             <div className="font-display font-extrabold text-2xl text-emerald-400 tabular-nums">
@@ -107,7 +195,7 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
           </div>
           <div>
             <div className="text-xs text-slate-400">Fan Interest</div>
-            <div className="font-display font-extrabold text-2xl text-amber-400 tabular-nums">
+            <div className="font-display font-extrabold text-2xl text-white tabular-nums">
               {team.fanInterest}%
             </div>
           </div>
@@ -121,13 +209,14 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#131A26] border border-white/10 w-fit">
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#111722] border border-white/10 w-fit">
         {(
           [
-            ['COACHES', 'Hire & Fire Coaches'],
+            ['COACHES', 'Front Office & Coaches'],
             ['STADIUM', 'Stadium & New Build'],
             ['RELOCATE', 'Relocate Franchise (16 Cities)'],
             ['FINANCES', 'Pricing & Finances'],
+            ['SELL_FRANCHISE', 'Sell Franchise (Billionaires)'],
           ] as [OwnerTab, string][]
         ).map(([id, label]) => (
           <button
@@ -142,30 +231,45 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
         ))}
       </div>
 
-      {/* TAB 1: HIRE & FIRE COACHES */}
+      {/* TAB 1: FRONT OFFICE (GM) & COACHING STAFF */}
       {tab === 'COACHES' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {(['hc', 'oc', 'dc'] as const).map((slot) => {
-              const coach = team.coaches[slot];
-              const isVacant = coach.name === 'Vacant (Interim)';
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {STAFF_ROLES_ORDER.map((role) => {
+              const meta = COACH_ROLE_META[role];
+              const staff = getCoachByRole(team, role);
+              const isVacant = staff.name === 'Vacant (Interim)';
+              const collegeOrigin = isCollegeBackground(staff);
               return (
-                <div key={slot} className="rounded-xl bg-[#131A26] border border-white/10 p-5 flex flex-col justify-between gap-4">
+                <div key={role} className="rounded-xl bg-[#131A26] border border-white/10 p-5 flex flex-col justify-between gap-4">
                   <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono-tabular text-amber-400 font-semibold">
-                        {coach.role === 'HC' ? 'Head Coach' : coach.role === 'OC' ? 'Offensive Coordinator' : 'Defensive Coordinator'}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono-tabular text-amber-400 font-semibold uppercase tracking-wide">
+                        {meta.title} ({role})
                       </span>
                       <span className="font-display font-extrabold text-2xl text-white tabular-nums">
-                        {coach.ovr} OVR
+                        {staff.ovr} OVR
                       </span>
                     </div>
-                    <h3 className="font-display font-bold text-2xl text-white mt-1">{coach.name}</h3>
-                    <div className="text-xs text-slate-400 mt-1">
-                      Scheme: {coach.scheme} · Specialty: {coach.specialty}
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <h3 className="font-display font-bold text-2xl text-white">{staff.name}</h3>
+                      {collegeOrigin && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-mono-tabular text-sky-300 uppercase">
+                          College Jump
+                        </span>
+                      )}
                     </div>
+                    {staff.pedigree && (
+                      <div className="text-[11px] font-mono-tabular text-slate-300 mt-0.5">
+                        {staff.background ? `${staff.background} · ` : ''}{staff.pedigree}
+                      </div>
+                    )}
+                    <div className="text-xs text-slate-400 mt-1.5">
+                      {staff.scheme} · {staff.specialty}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">{meta.impactNote}</div>
                     <div className="text-xs font-mono-tabular text-slate-300 mt-2">
-                      ${coach.salary.toFixed(1)}M / yr · {coach.yearsLeft} yrs left
+                      ${staff.salary.toFixed(1)}M / yr · {staff.yearsLeft} yrs left
                     </div>
                   </div>
 
@@ -173,20 +277,20 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
                     {!isVacant && (
                       <button
                         onClick={() => {
-                          onFireCoach(coach.role);
-                          setHireRoleFilter(coach.role);
+                          onFireCoach(role);
+                          jumpToRoleMarket(role);
                         }}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs font-semibold"
                       >
                         <UserX className="w-3.5 h-3.5" />
-                        Fire (${(coach.salary * 0.5).toFixed(1)}M Buyout)
+                        Fire (${(staff.salary * 0.5).toFixed(1)}M)
                       </button>
                     )}
                     <button
-                      onClick={() => setHireRoleFilter(coach.role)}
+                      onClick={() => jumpToRoleMarket(role)}
                       className="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
                     >
-                      Browse {coach.role} Market
+                      Browse {role} ({roleCandidateCounts[role]})
                     </button>
                   </div>
                 </div>
@@ -194,60 +298,141 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
             })}
           </div>
 
-          {/* Coaching Market */}
-          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+          {/* Front Office & Coaching Candidates Market */}
+          <div ref={marketSectionRef} className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display font-bold text-2xl text-white">Coaching Candidates Market</h2>
+                <h2 className="font-display font-bold text-2xl text-white">
+                  Front Office &amp; Coaching Candidates ({AVAILABLE_COACHES.length} Available)
+                </h2>
                 <p className="text-xs text-slate-400">
-                  Hiring a new coach immediately replaces the current staff member in that role and updates team ratings.
+                  Recruit NFL executives, veteran coordinators, or top College Head Coaches &amp; Assistants making the jump to the NFL.
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0F17] border border-white/10 text-xs">
-                {(['HC', 'OC', 'DC'] as CoachRole[]).map((r) => (
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0F17] border border-white/10 text-xs">
+                {STAFF_ROLES_ORDER.map((r) => (
                   <button
                     key={r}
                     onClick={() => setHireRoleFilter(r)}
-                    className={`px-3 py-1 rounded font-medium ${
+                    className={`px-3 py-1.5 rounded font-semibold tabular-nums transition-colors ${
                       hireRoleFilter === r ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    {r}
+                    {r} ({roleCandidateCounts[r]})
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {AVAILABLE_COACHES.filter((c) => c.role === hireRoleFilter).map((c) => (
-                <div
-                  key={c.id}
-                  className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-white">{c.name}</span>
-                      <span className="font-mono-tabular font-bold text-amber-400">{c.ovr} OVR</span>
-                    </div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      Age {c.age} · {c.scheme}
-                    </div>
-                    <div className="text-xs text-slate-300 mt-1">{c.specialty}</div>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-white/5">
-                    <span className="text-xs font-mono-tabular text-slate-300">
-                      ${c.salary.toFixed(1)}M/yr · {c.yearsLeft}Y
-                    </span>
-                    <button
-                      onClick={() => onHireCoach(c)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Hire {c.role}
-                    </button>
-                  </div>
+            {/* Filter & Search Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    ['ALL', 'All Pedigrees'],
+                    ['COLLEGE', 'College Jumps Only'],
+                    ['NFL_EXEC', 'NFL & Front Office'],
+                  ] as [CandidateSourceFilter, string][]
+                ).map(([fid, label]) => (
+                  <button
+                    key={fid}
+                    onClick={() => setSourceFilter(fid)}
+                    className={`px-3 py-1.5 rounded-lg border font-medium transition-colors ${
+                      sourceFilter === fid
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                        : 'bg-[#0B0F17] border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[240px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={`Search ${COACH_ROLE_META[hireRoleFilter].title}s, colleges, schemes...`}
+                    className="w-full rounded-lg bg-[#0B0F17] border border-white/15 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500"
+                  />
                 </div>
-              ))}
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'OVR' | 'SALARY')}
+                  className="rounded-lg bg-[#0B0F17] border border-white/15 px-3 py-1.5 text-xs text-white"
+                >
+                  <option value="OVR">Sort: OVR High → Low</option>
+                  <option value="SALARY">Sort: Salary Low → High</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredCandidates.map((c) => {
+                const currentInSlot = getCoachByRole(team, c.role);
+                const isAlreadyHired = currentInSlot.name === c.name;
+                const collegeOrigin = isCollegeBackground(c);
+                return (
+                  <div
+                    key={c.id}
+                    className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-white">{c.name}</div>
+                          {c.pedigree && (
+                            <div className="text-[11px] text-slate-400 mt-0.5">{c.pedigree}</div>
+                          )}
+                        </div>
+                        <span className="font-mono-tabular font-bold text-amber-400 shrink-0">{c.ovr} OVR</span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-2 flex-wrap">
+                        {c.background && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular uppercase ${
+                              collegeOrigin
+                                ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                                : 'bg-white/5 text-slate-300 border border-white/10'
+                            }`}
+                          >
+                            {c.background}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-slate-400">Age {c.age}</span>
+                      </div>
+                      <div className="text-xs text-slate-300 mt-2">
+                        {c.scheme} · {c.specialty}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-white/5">
+                      <span className="text-xs font-mono-tabular text-slate-300">
+                        ${c.salary.toFixed(1)}M/yr · {c.yearsLeft}Y
+                      </span>
+                      <button
+                        onClick={() => onHireCoach(c)}
+                        disabled={isAlreadyHired}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded text-xs font-bold transition-colors ${
+                          isAlreadyHired
+                            ? 'bg-emerald-500/20 text-emerald-300 cursor-default'
+                            : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        {isAlreadyHired ? `Current ${c.role}` : `Hire ${c.role}`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredCandidates.length === 0 && (
+                <div className="col-span-full py-8 text-center text-sm text-slate-400 border border-dashed border-white/10 rounded-lg">
+                  No {COACH_ROLE_META[hireRoleFilter].title} candidates match your current filters.
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -676,9 +861,9 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
                 <span className="font-mono-tabular text-emerald-400 font-semibold">+${weeklyGameRevenue}M / game</span>
               </div>
               <div className="flex justify-between py-2 border-b border-white/5">
-                <span className="text-slate-400">Coaching Staff Annual Payroll</span>
+                <span className="text-slate-400">Front Office &amp; Coaching Staff Payroll</span>
                 <span className="font-mono-tabular text-slate-300">
-                  -${(team.coaches.hc.salary + team.coaches.oc.salary + team.coaches.dc.salary).toFixed(1)}M / yr
+                  -${totalStaffPayroll.toFixed(1)}M / yr
                 </span>
               </div>
               <div className="flex justify-between py-2">
@@ -686,6 +871,139 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
                 <span className="font-mono-tabular text-white font-bold">${team.ownerFunds.toFixed(0)}M</span>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: SELL FRANCHISE TO BILLIONAIRE BUYERS */}
+      {tab === 'SELL_FRANCHISE' && (
+        <div className="space-y-6">
+          {/* Executive Boardroom Showcase */}
+          <div className="relative rounded-xl bg-[#0D131D] border border-amber-500/30 overflow-hidden">
+            <img
+              src={OWNER_BOARDROOM_IMAGE}
+              alt="NFL Owners Franchise Valuation Boardroom"
+              referrerPolicy="no-referrer"
+              className="w-full h-44 sm:h-48 object-cover opacity-50"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0B1018] via-[#0B1018]/85 to-transparent p-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+                  <Briefcase className="w-3.5 h-3.5" />
+                  NFL FINANCE COMMITTEE · FRANCHISE ACQUISITION DESK
+                </div>
+                <h2 className="font-display font-extrabold text-3xl text-white mt-1">
+                  Sell {team.city} {team.name}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 mt-1">
+                  Accept an offer from a vetted billionaire buyer below. Immediately after closing, choose whether to buy an expansion team, join another club&apos;s ownership group, or retire from the league.
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#090D14]/90 border border-white/10 px-5 py-3 text-right">
+                <div className="text-xs text-slate-400">Appraised Market Value ({team.ownershipSharePct ?? 100}% Stake)</div>
+                <div className="font-display font-extrabold text-3xl text-amber-400 tabular-nums">
+                  ${((franchiseValuationB * (team.ownershipSharePct ?? 100)) / 100).toFixed(2)}B
+                </div>
+                {ownerCareer.personalWealthB > 0 && (
+                  <div className="text-[11px] font-mono-tabular text-emerald-400 mt-0.5">
+                    Current Personal Wealth: ${ownerCareer.personalWealthB.toFixed(2)}B
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Billionaire Bidders Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {BILLIONAIRE_BUYERS.map((buyer) => {
+              const stakeRatio = (team.ownershipSharePct ?? 100) / 100;
+              const bidPriceB = Number((franchiseValuationB * buyer.bidMultiplier * stakeRatio).toFixed(2));
+              const premiumPct = Math.round((buyer.bidMultiplier - 1) * 100);
+              const isConfirming = confirmBuyerId === buyer.id;
+
+              return (
+                <div
+                  key={buyer.id}
+                  className="rounded-xl bg-[#111722] border border-white/10 p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-display font-bold text-2xl text-white leading-tight">
+                          {buyer.name}
+                        </h3>
+                        <div className="text-xs text-amber-400 font-medium mt-0.5">{buyer.title}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {buyer.industry} · {buyer.headquarters}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[11px] text-slate-400">Offer Price</div>
+                        <div className="font-display font-extrabold text-2xl text-emerald-400 tabular-nums">
+                          ${bidPriceB.toFixed(2)}B
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-emerald-300">
+                          +{premiumPct}% Above Appraisal
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed">{buyer.pitch}</p>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/5 text-xs">
+                      <div>
+                        <span className="text-slate-400 block text-[11px]">Buyer Net Worth</span>
+                        <span className="font-mono-tabular font-semibold text-white">
+                          ${buyer.netWorthB.toFixed(1)}B
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[11px]">League Pledge</span>
+                        <span className="text-slate-200 font-medium">{buyer.relocationCommitment}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {isConfirming ? (
+                    <div className="rounded-lg bg-amber-500/10 border border-amber-400/40 p-3 space-y-2.5">
+                      <div className="text-xs text-amber-200 font-medium">
+                        Confirm binding sale of {team.city} {team.name} to {buyer.name} for{' '}
+                        <span className="font-mono-tabular font-bold">${bidPriceB.toFixed(2)}B</span>?
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmBuyerId(null);
+                            onSellFranchise(buyer, bidPriceB);
+                          }}
+                          className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Sign &amp; Close Sale (${bidPriceB.toFixed(2)}B)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBuyerId(null)}
+                          className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBuyerId(buyer.id)}
+                      className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Accept ${bidPriceB.toFixed(2)}B Bid &amp; Sell Franchise
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

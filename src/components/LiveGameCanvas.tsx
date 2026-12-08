@@ -3565,11 +3565,21 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           const scaleX = W / FIELD_LEN;
           const scaleY = H / FIELD_WID;
 
-          // Turf alternating 5-yard stripes
+          // Madden 27 Multi-Tone Mowed Turf Stripes
           for (let yd = 0; yd < 100; yd += 5) {
-            ctx.fillStyle = (yd / 5) % 2 === 0 ? '#14532D' : '#166534';
+            ctx.fillStyle = (yd / 5) % 2 === 0 ? '#114A27' : '#165E33';
             ctx.fillRect((10 + yd) * scaleX, 0, 5 * scaleX + 0.5, H);
           }
+
+          // Subtle horizontal stadium mow sheen & prime-time floodlight glow
+          const mowSheen = ctx.createLinearGradient(0, 0, 0, H);
+          mowSheen.addColorStop(0, 'rgba(2, 6, 12, 0.28)');
+          mowSheen.addColorStop(0.22, 'rgba(255, 255, 255, 0.03)');
+          mowSheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.06)');
+          mowSheen.addColorStop(0.78, 'rgba(255, 255, 255, 0.03)');
+          mowSheen.addColorStop(1, 'rgba(2, 6, 12, 0.28)');
+          ctx.fillStyle = mowSheen;
+          ctx.fillRect(10 * scaleX, 0, 100 * scaleX, H);
 
           // Team Endzones (each team owns an endzone, switching sides at Q2 & Q4)
           const sides = getFieldSides(cfg.quarter);
@@ -3580,37 +3590,49 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           ctx.fillStyle = rightEndTeam.primaryColor;
           ctx.fillRect(110 * scaleX, 0, 10 * scaleX, H);
 
-          // Endzone Text
+          // Subtle endzone secondary accent bars & diagonal sheen
+          ctx.fillStyle = leftEndTeam.secondaryColor;
+          ctx.fillRect(0, 0, 8, H);
+          ctx.fillStyle = rightEndTeam.secondaryColor;
+          ctx.fillRect(W - 8, 0, 8, H);
+
+          // Endzone Outlined Broadcast Text
           ctx.save();
           ctx.font = '800 28px "Barlow Condensed", sans-serif';
-          ctx.fillStyle = 'rgba(255,255,255,0.85)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.translate(5 * scaleX, H / 2);
+          ctx.translate(5.2 * scaleX, H / 2);
           ctx.rotate(-Math.PI / 2);
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+          ctx.lineWidth = 4;
+          ctx.strokeText(leftEndTeam.name.toUpperCase(), 0, 0);
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
           ctx.fillText(leftEndTeam.name.toUpperCase(), 0, 0);
           ctx.restore();
 
           ctx.save();
           ctx.font = '800 28px "Barlow Condensed", sans-serif';
-          ctx.fillStyle = 'rgba(255,255,255,0.85)';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.translate(115 * scaleX, H / 2);
+          ctx.translate(114.8 * scaleX, H / 2);
           ctx.rotate(Math.PI / 2);
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+          ctx.lineWidth = 4;
+          ctx.strokeText(rightEndTeam.name.toUpperCase(), 0, 0);
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
           ctx.fillText(rightEndTeam.name.toUpperCase(), 0, 0);
           ctx.restore();
 
           // Sideline & Endzone boundary lines
-          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+          ctx.lineWidth = 3.5;
           ctx.strokeRect(1.5, 1.5, W - 3, H - 3);
 
           // Yard lines & Numbers
           ctx.lineWidth = 1.5;
           for (let yd = 0; yd <= 100; yd += 5) {
             const x = (10 + yd) * scaleX;
-            ctx.strokeStyle = yd === 0 || yd === 100 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.45)';
+            ctx.strokeStyle = yd === 0 || yd === 100 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.42)';
             ctx.beginPath();
             ctx.moveTo(x, 0);
             ctx.lineTo(x, H);
@@ -3618,17 +3640,17 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
             if (yd >= 10 && yd <= 90 && yd % 10 === 0) {
               const label = yd <= 50 ? String(yd) : String(100 - yd);
-              ctx.font = '700 18px "Barlow Condensed", sans-serif';
-              ctx.fillStyle = 'rgba(255,255,255,0.55)';
+              ctx.font = '800 19px "Barlow Condensed", sans-serif';
+              ctx.fillStyle = 'rgba(255,255,255,0.58)';
               ctx.textAlign = 'center';
               ctx.fillText(label, x, 28);
-              ctx.fillText(label, x, H - 16);
+              ctx.fillText(label, x, H - 15);
             }
           }
 
           // Hash marks
-          ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
           for (let yd = 1; yd < 100; yd++) {
             const x = (10 + yd) * scaleX;
@@ -3639,20 +3661,26 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           }
           ctx.stroke();
 
-          // Midfield Logo Circle
+          // Beveled Midfield Logo Crest
           ctx.save();
+          const midX = 60 * scaleX;
+          const midY = H / 2;
           ctx.beginPath();
-          ctx.arc(60 * scaleX, H / 2, 26, 0, Math.PI * 2);
+          ctx.arc(midX, midY, 29, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(midX, midY, 26, 0, Math.PI * 2);
           ctx.fillStyle = cfg.homeTeam.primaryColor;
           ctx.fill();
-          ctx.lineWidth = 2.5;
+          ctx.lineWidth = 3;
           ctx.strokeStyle = cfg.homeTeam.secondaryColor;
           ctx.stroke();
-          ctx.font = '800 15px "Barlow Condensed", sans-serif';
+          ctx.font = '800 16px "Barlow Condensed", sans-serif';
           ctx.fillStyle = '#FFFFFF';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(cfg.homeTeam.abbr, 60 * scaleX, H / 2);
+          ctx.fillText(cfg.homeTeam.abbr, midX, midY + 0.5);
           ctx.restore();
 
           // Goalposts
@@ -3660,27 +3688,31 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           ctx.fillRect(4, H / 2 - 22, 5, 44);
           ctx.fillRect(W - 9, H / 2 - 22, 5, 44);
 
-          // Line of Scrimmage (Blue) & 1st Down Line (Yellow) — skipped during Kickoffs (show Kickoff restraint line instead)
+          // Line of Scrimmage (Neon Broadcast Blue) & 1st Down Line (Gold)
           const drawDir = getAttackDir(cfg.possession, cfg.quarter);
           if (curPhase === 'KICKOFF' || isKickoffPlayRef.current) {
             const teeLineX = ballOnToFieldX(65, drawDir) * scaleX;
             ctx.strokeStyle = '#FACC15';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 2.5;
             ctx.beginPath();
             ctx.moveTo(teeLineX, 0);
             ctx.lineTo(teeLineX, H);
             ctx.stroke();
           } else {
             const losX = ballOnToFieldX(cfg.ballOn, drawDir) * scaleX;
+            ctx.save();
+            ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+            ctx.shadowBlur = 8;
             ctx.strokeStyle = '#38BDF8';
-            ctx.lineWidth = 2.5;
+            ctx.lineWidth = 2.8;
             ctx.beginPath();
             ctx.moveTo(losX, 0);
             ctx.lineTo(losX, H);
             ctx.stroke();
+            ctx.restore();
 
             // Subtle attack direction arrows beside LOS
-            ctx.fillStyle = 'rgba(56,189,248,0.85)';
+            ctx.fillStyle = 'rgba(56,189,248,0.9)';
             [H * 0.16, H * 0.84].forEach((cy) => {
               ctx.beginPath();
               ctx.moveTo(losX + drawDir * 13, cy);
@@ -3692,71 +3724,113 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
             if (cfg.ballOn + cfg.toGo < 100) {
               const fdX = ballOnToFieldX(cfg.ballOn + cfg.toGo, drawDir) * scaleX;
+              ctx.save();
+              ctx.shadowColor = 'rgba(250, 204, 21, 0.75)';
+              ctx.shadowBlur = 8;
               ctx.strokeStyle = '#FACC15';
-              ctx.lineWidth = 2.5;
+              ctx.lineWidth = 2.8;
               ctx.beginPath();
               ctx.moveTo(fdX, 0);
               ctx.lineTo(fdX, H);
               ctx.stroke();
+              ctx.restore();
             }
           }
 
-          // Pre-Snap Play Art Route Preview
+          // Pre-Snap Glowing Play Art Route Preview with Arrowheads
           if (curPhase === 'PRE_SNAP' || curPhase === 'PLAY_CALL') {
             for (let i = 0; i < entities.length; i++) {
               const ent = entities[i];
               if (ent.team !== 'off' || !ent.waypoints || ent.waypoints.length === 0) continue;
               ctx.save();
-              ctx.strokeStyle = ent.routeKey ? '#FACC15' : 'rgba(255,255,255,0.45)';
-              ctx.lineWidth = 2;
-              ctx.setLineDash([5, 4]);
+              const isPrimaryRoute = Boolean(ent.routeKey);
+              ctx.strokeStyle = isPrimaryRoute ? '#FACC15' : 'rgba(56, 189, 248, 0.65)';
+              ctx.shadowColor = isPrimaryRoute ? 'rgba(250, 204, 21, 0.65)' : 'rgba(56, 189, 248, 0.35)';
+              ctx.shadowBlur = isPrimaryRoute ? 6 : 3;
+              ctx.lineWidth = isPrimaryRoute ? 2.4 : 1.8;
+              ctx.setLineDash(isPrimaryRoute ? [6, 3] : [4, 4]);
               ctx.beginPath();
               ctx.moveTo(ent.x * scaleX, ent.y * scaleY);
               ent.waypoints.forEach((wp) => {
                 ctx.lineTo(wp.x * scaleX, wp.y * scaleY);
               });
               ctx.stroke();
+
+              // Route endpoint arrowhead
+              const lastWp = ent.waypoints[ent.waypoints.length - 1];
+              const prevWp =
+                ent.waypoints.length > 1
+                  ? ent.waypoints[ent.waypoints.length - 2]
+                  : { x: ent.x, y: ent.y };
+              const ex = lastWp.x * scaleX;
+              const ey = lastWp.y * scaleY;
+              const ang = Math.atan2(ey - prevWp.y * scaleY, ex - prevWp.x * scaleX);
+              ctx.setLineDash([]);
+              ctx.fillStyle = isPrimaryRoute ? '#FACC15' : 'rgba(56, 189, 248, 0.8)';
+              ctx.beginPath();
+              ctx.moveTo(ex + Math.cos(ang) * 4, ey + Math.sin(ang) * 4);
+              ctx.lineTo(ex - Math.cos(ang - 0.55) * 7, ey - Math.sin(ang - 0.55) * 7);
+              ctx.lineTo(ex - Math.cos(ang + 0.55) * 7, ey - Math.sin(ang + 0.55) * 7);
+              ctx.closePath();
+              ctx.fill();
               ctx.restore();
             }
           }
 
-          // Draw 22 Players
+          // Draw 22 Players (Madden 27 Layered Helmet + Shoulder Pad Tokens)
           for (let i = 0; i < entities.length; i++) {
             const ent = entities[i];
             const px = ent.x * scaleX;
             const py = ent.y * scaleY;
             const radius = 9.5;
 
-            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            // Ground shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.42)';
             ctx.beginPath();
-            ctx.ellipse(px, py + 5, radius, radius * 0.55, 0, 0, Math.PI * 2);
+            ctx.ellipse(px, py + 5.5, radius + 0.5, radius * 0.55, 0, 0, Math.PI * 2);
             ctx.fill();
 
             if (ent.hasBall) {
+              ctx.save();
+              ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+              ctx.shadowBlur = 9;
               ctx.strokeStyle = '#FACC15';
-              ctx.lineWidth = 2.5;
+              ctx.lineWidth = 2.6;
               ctx.beginPath();
-              ctx.arc(px, py, radius + 4.5, 0, Math.PI * 2);
+              ctx.arc(px, py, radius + 4.8, 0, Math.PI * 2);
               ctx.stroke();
+              ctx.restore();
             } else if (
               !cfg.userOnOffense &&
               cfg.controlMode === 'PLAYER' &&
               ent.id === userDefIdRef.current
             ) {
+              ctx.save();
+              ctx.shadowColor = 'rgba(56, 189, 248, 0.85)';
+              ctx.shadowBlur = 8;
               ctx.strokeStyle = '#38BDF8';
-              ctx.lineWidth = 2;
+              ctx.lineWidth = 2.2;
               ctx.beginPath();
               ctx.arc(px, py, radius + 4.5, 0, Math.PI * 2);
               ctx.stroke();
+              ctx.restore();
             }
 
-            ctx.fillStyle = ent.team === 'off' ? cfg.offTeam.primaryColor : cfg.defTeam.primaryColor;
+            const teamObj = ent.team === 'off' ? cfg.offTeam : cfg.defTeam;
+            // Base jersey fill + secondary/white ring
+            ctx.fillStyle = teamObj.primaryColor;
             ctx.beginPath();
             ctx.arc(px, py, radius, 0, Math.PI * 2);
             ctx.fill();
             ctx.lineWidth = 2;
-            ctx.strokeStyle = ent.team === 'off' ? '#FFFFFF' : cfg.defTeam.secondaryColor;
+            ctx.strokeStyle = ent.team === 'off' ? '#FFFFFF' : teamObj.secondaryColor;
             ctx.stroke();
+
+            // Specular helmet crown highlight
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.beginPath();
+            ctx.ellipse(px - 2.5, py - 3.2, 4.2, 2.2, -0.35, 0, Math.PI * 2);
+            ctx.fill();
 
             ctx.font = '700 9px "JetBrains Mono", monospace';
             ctx.fillStyle = '#FFFFFF';
@@ -4083,14 +4157,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-2">
-      {/* BROADCAST SCOREBUG */}
-      <div className="shrink-0 rounded-xl bg-[#131A26] border border-white/10 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#0E141E] border-b border-white/10">
+      {/* MADDEN 27 BROADCAST SCOREBUG */}
+      <div className="shrink-0 rounded-xl bg-[#0D131D] border border-white/15 overflow-hidden shadow-lg">
+        <div className="grid grid-cols-2 h-1">
+          <div style={{ backgroundColor: awayTeam.primaryColor }} />
+          <div style={{ backgroundColor: homeTeam.primaryColor }} />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-gradient-to-r from-[#0A0F18] via-[#111927] to-[#0A0F18] border-b border-white/10">
           {/* Away Team */}
-          <div className="flex items-center gap-2.5 min-w-[150px]">
+          <div className="flex items-center gap-2.5 min-w-[160px]">
             <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center font-display font-extrabold text-xs text-white border border-white/15 shrink-0"
-              style={{ backgroundColor: awayTeam.primaryColor }}
+              className="w-8 h-8 rounded-lg flex items-center justify-center font-display font-extrabold text-xs text-white border shrink-0 shadow-inner"
+              style={{ backgroundColor: awayTeam.primaryColor, borderColor: awayTeam.secondaryColor }}
             >
               {awayTeam.abbr}
             </div>
@@ -4121,13 +4199,13 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 </span>
               </div>
             </div>
-            <div className="ml-auto font-display font-extrabold text-2xl text-white tabular-nums leading-none">
+            <div className="ml-auto font-display font-extrabold text-3xl text-white tabular-nums leading-none">
               {awayScore}
             </div>
           </div>
 
           {/* Center Game Clock & Down/Distance */}
-          <div className="flex flex-col items-center px-3 py-1 rounded-lg bg-[#0B0F17] border border-white/10 min-w-[200px]">
+          <div className="flex flex-col items-center px-3.5 py-1 rounded-lg bg-[#070B11] border border-amber-500/25 min-w-[205px]">
             <div className="flex items-center gap-2.5 text-xs font-mono-tabular font-bold">
               <span className="text-amber-400">
                 {quarter <= 4 ? `Q${quarter}` : quarter === 5 ? 'OT' : `${quarter - 4}OT`}
@@ -4152,8 +4230,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           </div>
 
           {/* Home Team */}
-          <div className="flex items-center gap-2.5 min-w-[150px]">
-            <div className="mr-auto font-display font-extrabold text-2xl text-white tabular-nums leading-none">
+          <div className="flex items-center gap-2.5 min-w-[160px]">
+            <div className="mr-auto font-display font-extrabold text-3xl text-white tabular-nums leading-none">
               {homeScore}
             </div>
             <div className="text-right">
@@ -4184,8 +4262,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               </div>
             </div>
             <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center font-display font-extrabold text-xs text-white border border-white/15 shrink-0"
-              style={{ backgroundColor: homeTeam.primaryColor }}
+              className="w-8 h-8 rounded-lg flex items-center justify-center font-display font-extrabold text-xs text-white border shrink-0 shadow-inner"
+              style={{ backgroundColor: homeTeam.primaryColor, borderColor: homeTeam.secondaryColor }}
             >
               {homeTeam.abbr}
             </div>
