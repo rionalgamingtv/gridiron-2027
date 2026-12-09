@@ -271,7 +271,7 @@ export const RecordsView: React.FC<RecordsViewProps> = ({
     },
     SEASON_AWARDS: {
       title: 'Season-End Awards',
-      subtitle: 'Annual AP MVP, Coach of the Year, Offensive/Defensive POY & Rookies of the Year',
+      subtitle: 'Annual MVP, Coach of the Year, Rookie of the Year, OROY, DROY & Comeback Player of the Year',
       icon: <Award className="w-5 h-5 text-amber-400" />,
     },
   };
@@ -355,7 +355,7 @@ export const RecordsView: React.FC<RecordsViewProps> = ({
                   Annual NFL Season Awards Ledger
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Official MVP, Coach of the Year, OPOY, DPOY, Offensive Rookie &amp; Defensive Rookie of the Year winners and progression rewards.
+                  Official MVP, Coach of the Year, OPOY, DPOY, Rookie of the Year, Offensive/Defensive Rookie of the Year &amp; Comeback Player of the Year winners and progression rewards.
                 </p>
               </div>
             </div>
@@ -384,7 +384,7 @@ export const RecordsView: React.FC<RecordsViewProps> = ({
                 {currentSeasonYear} Season Awards Announced After Week 18
               </div>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Complete the 18-week regular season to crown MVP, Coach of the Year, OPOY, DPOY, Offensive Rookie of the Year, and Defensive Rookie of the Year. Check Standings &amp; Playoffs → Season Awards for live mid-season leaders.
+                Complete the 18-week regular season to crown MVP, Coach of the Year, OPOY, DPOY, Rookie of the Year, Offensive &amp; Defensive Rookie of the Year, and Comeback Player of the Year. Check Standings &amp; Playoffs → Season Awards for live mid-season leaders.
               </p>
             </div>
           ) : (() => {

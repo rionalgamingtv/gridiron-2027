@@ -699,7 +699,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
         );
       })()}
 
-      {/* SEASON AWARDS & PROGRESSION REWARDS (MVP, COTY, OPOY, DPOY, OROY, DROY) */}
+      {/* SEASON AWARDS & PROGRESSION REWARDS (MVP, COTY, OPOY, DPOY, ROY, OROY, DROY, CPOY) */}
       {tab === 'AWARDS' && (() => {
         const livePreview = selectSeasonAwards(teams, players, seasonYear, false);
         const hasCurrentFinalized = seasonAwards.some((r) => r.seasonYear === seasonYear);
@@ -739,7 +739,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
               </select>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {activeRecord.awards.map((item) => {
                 const tm = teamMap.get(item.teamId);
                 const isUserClub = item.teamId === userTeamId;

@@ -10,6 +10,9 @@ declare global {
     gridironDesktop?: {
       isDesktopApp: boolean;
       platform: string;
+      setFullscreen?: (flag: boolean) => Promise<boolean>;
+      getFullscreen?: () => Promise<boolean>;
+      onFullscreenChange?: (cb: (isFull: boolean) => void) => () => void;
     };
   }
 }

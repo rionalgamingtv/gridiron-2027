@@ -68,6 +68,7 @@ export interface CareerStatTotals {
   opoy?: number;
   dpoy?: number;
   roys?: number;
+  cpoy?: number;
 }
 
 export interface Player {
@@ -336,8 +337,10 @@ export type SeasonAwardCategory =
   | 'COACH_OF_THE_YEAR'
   | 'OPOY'
   | 'DPOY'
+  | 'ROY'
   | 'OROY'
-  | 'DROY';
+  | 'DROY'
+  | 'CPOY';
 
 export interface SeasonAwardRecipient {
   award: SeasonAwardCategory;

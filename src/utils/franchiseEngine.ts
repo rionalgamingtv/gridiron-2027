@@ -647,35 +647,16 @@ export function simulateCpuGame(
   if (homeScore === awayScore) {
     overtime = true;
     const roll = Math.random() + (homePower - awayPower) * 0.02;
-    if (game.isPlayoff) {
-      // Playoff OT guarantees a winner
-      if (roll >= 0.5) {
-        const otPts = Math.random() > 0.4 ? 6 : 3;
-        hQ.push(otPts);
-        aQ.push(0);
-        homeScore += otPts;
-      } else {
-        const otPts = Math.random() > 0.4 ? 6 : 3;
-        hQ.push(0);
-        aQ.push(otPts);
-        awayScore += otPts;
-      }
+    // Sudden-death Overtime: first team to score a Field Goal (3) or Touchdown (6) wins
+    const otPts = Math.random() < 0.55 ? 3 : 6;
+    if (roll >= 0.5) {
+      hQ.push(otPts);
+      aQ.push(0);
+      homeScore += otPts;
     } else {
-      // Regular season OT can end in tie
-      if (roll > 0.55) {
-        hQ.push(3);
-        aQ.push(0);
-        homeScore += 3;
-      } else if (roll < 0.45) {
-        hQ.push(0);
-        aQ.push(3);
-        awayScore += 3;
-      } else {
-        hQ.push(3);
-        aQ.push(3);
-        homeScore += 3;
-        awayScore += 3;
-      }
+      hQ.push(0);
+      aQ.push(otPts);
+      awayScore += otPts;
     }
   }
 
@@ -2187,7 +2168,8 @@ export function computeHofScore(player: Player, career: CareerStatTotals): numbe
   const awardBonus =
     (career.mvps ?? 0) * 18 +
     ((career.opoy ?? 0) + (career.dpoy ?? 0)) * 12 +
-    (career.roys ?? 0) * 7;
+    (career.roys ?? 0) * 7 +
+    (career.cpoy ?? 0) * 9;
   return Math.round(statScore + peakBonus + longevity + ringBonus + proBowlBonus + awardBonus);
 }
 
@@ -3014,6 +2996,41 @@ export function selectSeasonAwards(
     [...defPool].sort((a, b) => a.age - b.age || scoreDpoy(b) - scoreDpoy(a))[0];
   const droyTeam = teamMap.get(droyPlayer.teamId!)!;
 
+  // 7. Overall NFL Rookie of the Year (ROY)
+  const oroyScore = scoreOpoy(oroyPlayer);
+  const droyScore = scoreDpoy(droyPlayer);
+  const royPlayer = oroyScore >= droyScore ? oroyPlayer : droyPlayer;
+  const royTeam = teamMap.get(royPlayer.teamId!)!;
+  const royScore = Math.max(oroyScore, droyScore);
+
+  // 8. NFL Comeback Player of the Year (CPOY)
+  const scoreCpoy = (p: Player): number => {
+    const s = p.stats;
+    const baseProd = offPositions.has(p.position) ? scoreOpoy(p) : scoreDpoy(p);
+    const missedTimeBonus =
+      (p.injuryWeeks ?? 0) > 0 || p.onInjuredReserve || (p.suspensionWeeks ?? 0) > 0
+        ? 36
+        : s.gamesPlayed > 0 && s.gamesPlayed < 16
+          ? (17 - s.gamesPlayed) * 8.5
+          : 0;
+    const veteranBounceBonus = p.age >= 29 ? 28 : p.age >= 26 ? 16 : 0;
+    const peakGapBonus = Math.max(0, (p.peakOvr ?? p.ovr) - p.ovr) * 5.5;
+    return baseProd * 0.72 + missedTimeBonus + veteranBounceBonus + peakGapBonus;
+  };
+  const cpoyExcludedIds = new Set<string>([mvpPlayer.id, royPlayer.id, oroyPlayer.id, droyPlayer.id]);
+  const cpoyCandidates = activeRostered.filter(
+    (p) =>
+      !isPlayerRookieForSeason(p, seasonYear) &&
+      p.age >= 25 &&
+      !cpoyExcludedIds.has(p.id)
+  );
+  const cpoyFallback = activeRostered.filter((p) => !isPlayerRookieForSeason(p, seasonYear));
+  const cpoyPlayer =
+    [...(cpoyCandidates.length > 0 ? cpoyCandidates : cpoyFallback)].sort(
+      (a, b) => scoreCpoy(b) - scoreCpoy(a)
+    )[0] ?? mvpPlayer;
+  const cpoyTeam = teamMap.get(cpoyPlayer.teamId!)!;
+
   const awards: SeasonAwardRecipient[] = [
     {
       award: 'MVP',
@@ -3078,6 +3095,21 @@ export function selectSeasonAwards(
       score: Math.round(scoreDpoy(dpoyPlayer)),
     },
     {
+      award: 'ROY',
+      title: 'NFL Rookie of the Year',
+      shortLabel: 'ROY',
+      recipientId: royPlayer.id,
+      recipientName: royPlayer.name,
+      recipientType: 'PLAYER',
+      roleOrPos: royPlayer.position,
+      teamId: royTeam.id,
+      teamAbbr: royTeam.abbr,
+      teamName: `${royTeam.city} ${royTeam.name}`,
+      statSummary: formatAwardStatSummary(royPlayer),
+      rewardSummary: '+1 OVR · +2 AWR · +10 HOF Score',
+      score: Math.round(royScore),
+    },
+    {
       award: 'OROY',
       title: 'Offensive Rookie of the Year',
       shortLabel: 'OROY',
@@ -3090,7 +3122,7 @@ export function selectSeasonAwards(
       teamName: `${oroyTeam.city} ${oroyTeam.name}`,
       statSummary: formatAwardStatSummary(oroyPlayer),
       rewardSummary: '+2 OVR · +3 AWR · +1 SPD Breakout · +7 HOF Score',
-      score: Math.round(scoreOpoy(oroyPlayer)),
+      score: Math.round(oroyScore),
     },
     {
       award: 'DROY',
@@ -3105,7 +3137,22 @@ export function selectSeasonAwards(
       teamName: `${droyTeam.city} ${droyTeam.name}`,
       statSummary: formatAwardStatSummary(droyPlayer),
       rewardSummary: '+2 OVR · +3 AWR · +1 SPD Breakout · +7 HOF Score',
-      score: Math.round(scoreDpoy(droyPlayer)),
+      score: Math.round(droyScore),
+    },
+    {
+      award: 'CPOY',
+      title: 'Comeback Player of the Year',
+      shortLabel: 'CPOY',
+      recipientId: cpoyPlayer.id,
+      recipientName: cpoyPlayer.name,
+      recipientType: 'PLAYER',
+      roleOrPos: cpoyPlayer.position,
+      teamId: cpoyTeam.id,
+      teamAbbr: cpoyTeam.abbr,
+      teamName: `${cpoyTeam.city} ${cpoyTeam.name}`,
+      statSummary: formatAwardStatSummary(cpoyPlayer),
+      rewardSummary: '+2 OVR · +4 AWR · +9 HOF Score',
+      score: Math.round(scoreCpoy(cpoyPlayer)),
     },
   ];
 
@@ -3155,6 +3202,7 @@ export function applySeasonAwardsRewards(params: {
     let opoy = prevCareer.opoy ?? 0;
     let dpoy = prevCareer.dpoy ?? 0;
     let roys = prevCareer.roys ?? 0;
+    let cpoy = prevCareer.cpoy ?? 0;
 
     for (const cat of newAwards) {
       if (cat === 'MVP') {
@@ -3169,11 +3217,19 @@ export function applySeasonAwardsRewards(params: {
         ovrBoost += 2;
         awrBoost += 2;
         dpoy += 1;
+      } else if (cat === 'ROY') {
+        ovrBoost += 1;
+        awrBoost += 2;
+        roys += 1;
       } else if (cat === 'OROY' || cat === 'DROY') {
         ovrBoost += 2;
         awrBoost += 3;
         spdBoost += 1;
         roys += 1;
+      } else if (cat === 'CPOY') {
+        ovrBoost += 2;
+        awrBoost += 4;
+        cpoy += 1;
       }
     }
 
@@ -3194,6 +3250,7 @@ export function applySeasonAwardsRewards(params: {
         opoy,
         dpoy,
         roys,
+        cpoy,
       },
     };
   });

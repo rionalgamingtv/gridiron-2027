@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,12 +17,14 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
 
 let localServer = null;
+let mainWindow = null;
 
 function startStaticServer() {
   return new Promise((resolve) => {
@@ -49,11 +51,14 @@ async function createMainWindow() {
     app.setAppUserModelId(APP_ID);
   }
 
+  const startFullscreen = process.argv.includes('--fullscreen');
+
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1100,
     minHeight: 700,
+    fullscreen: startFullscreen,
     title: 'Gridiron Franchise 27',
     backgroundColor: '#0B0F17',
     autoHideMenuBar: true,
@@ -63,6 +68,22 @@ async function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow = win;
+
+  win.on('enter-full-screen', () => {
+    win.webContents.send('fullscreen-changed', true);
+  });
+  win.on('leave-full-screen', () => {
+    win.webContents.send('fullscreen-changed', false);
+  });
+
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    }
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -80,14 +101,38 @@ async function createMainWindow() {
   }
 }
 
-app.whenReady().then(() => {
-  createMainWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+ipcMain.handle('set-fullscreen', (_event, flag) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setFullScreen(Boolean(flag));
+    return mainWindow.isFullScreen();
+  }
+  return false;
+});
+
+ipcMain.handle('get-fullscreen', () => {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen());
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
-});
+
+  app.whenReady().then(() => {
+    createMainWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      }
+    });
+  });
+}
 
 app.on('window-all-closed', () => {
   if (localServer) {

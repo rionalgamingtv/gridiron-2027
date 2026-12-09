@@ -18,6 +18,10 @@ export const MADDEN27_HERO_IMAGE = '/src/assets/images/madden27_hero_tunnel_1796
 export const OWNER_BOARDROOM_IMAGE = '/src/assets/images/owner_boardroom_sale_1796716980280.jpg';
 export const CREATE_TEAM_STUDIO_IMAGE = '/src/assets/images/create_team_jersey_studio_1796716980260.jpg';
 export const RETIREMENT_LEGACY_IMAGE = '/src/assets/images/league_retirement_legacy_1796716980066.jpg';
+export const LOCKER_ROOM_COACH_MEETING_IMAGE = '/src/assets/images/locker_room_coach_meeting_1796805787660.jpg';
+export const LOCKER_ROOM_POSTGAME_WIN_IMAGE = '/src/assets/images/locker_room_postgame_win_1796805788358.jpg';
+export const LOCKER_ROOM_POSTGAME_LOSS_IMAGE = '/src/assets/images/locker_room_postgame_loss_1796805787740.jpg';
+export const COACH_WHITEBOARD_TACTICS_IMAGE = '/src/assets/images/coach_whiteboard_tactics_1796805788544.jpg';
 
 export const STADIUM_IMAGES: Record<StadiumStyle, string> = {
   MODERN_DOME: '/src/assets/images/stadium_modern_dome_1796548074580.jpg',

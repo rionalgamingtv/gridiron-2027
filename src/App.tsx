@@ -8,6 +8,12 @@ import { GameStatsView } from './components/GameStatsView';
 import { HallOfFameView } from './components/HallOfFameView';
 import { LeaguePlayoffsView } from './components/LeaguePlayoffsView';
 import { LiveGameCanvas } from './components/LiveGameCanvas';
+import {
+  LockerRoomDirectivePayload,
+  LockerRoomSubTab,
+  LockerRoomView,
+  PostGameSpeechPayload,
+} from './components/LockerRoomView';
 import { NflOperationsView } from './components/NflOperationsView';
 import { OwnerModeView } from './components/OwnerModeView';
 import { PostSaleWorkflowModal } from './components/PostSaleWorkflowModal';
@@ -88,6 +94,7 @@ import {
 type AppMode = 'INTRO' | 'FRANCHISE' | 'OPERATIONS';
 type FranchiseTab =
   | 'GAMEDAY'
+  | 'LOCKER_ROOM'
   | 'PRACTICE'
   | 'STATS'
   | 'STANDINGS'
@@ -134,6 +141,7 @@ interface FranchiseSaveState {
   draftActive: boolean;
   draftCursor: number;
   ownerCareer: OwnerCareerState;
+  lockerRoomActionsDone?: Record<string, string>;
 }
 
 const STORAGE_KEY = 'gridiron_franchise_27_v1';
@@ -248,6 +256,7 @@ export default function App() {
               ...DEFAULT_OWNER_CAREER,
               seasonsOwned: parsed.franchiseSeasonNumber ?? Math.max(1, sYear - 2025),
             },
+            lockerRoomActionsDone: parsed.lockerRoomActionsDone ?? {},
           };
         }
       }
@@ -271,6 +280,7 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<AppMode>('INTRO');
   const [activeTab, setActiveTab] = useState<FranchiseTab>('GAMEDAY');
+  const [lockerRoomTabHint, setLockerRoomTabHint] = useState<LockerRoomSubTab>('COACH_MEETINGS');
   const [standingsTabHint, setStandingsTabHint] = useState<
     'PLAYOFFS' | 'AWARDS' | 'PRO_BOWL'
   >('PLAYOFFS');
@@ -290,10 +300,22 @@ export default function App() {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
     document.addEventListener('fullscreenchange', handleFsChange);
-    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+    let unsubscribeDesktopFs: (() => void) | undefined;
+    if (window.gridironDesktop?.isDesktopApp) {
+      window.gridironDesktop.getFullscreen?.().then((val) => setIsFullscreen(Boolean(val))).catch(() => {});
+      unsubscribeDesktopFs = window.gridironDesktop.onFullscreenChange?.((val) => setIsFullscreen(val));
+    }
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      unsubscribeDesktopFs?.();
+    };
   }, []);
 
   const setFullscreenMode = (full: boolean) => {
+    if (window.gridironDesktop?.isDesktopApp && window.gridironDesktop.setFullscreen) {
+      window.gridironDesktop.setFullscreen(full).then((actual) => setIsFullscreen(actual)).catch(() => {});
+      return;
+    }
     if (full) {
       document.documentElement.requestFullscreen().catch(() => {});
     } else {
@@ -628,14 +650,16 @@ export default function App() {
             nextSeasonAwards = [awardRec, ...nextSeasonAwards].slice(0, 50);
             const mvp = awardRec.awards.find((a) => a.award === 'MVP');
             const coty = awardRec.awards.find((a) => a.award === 'COACH_OF_THE_YEAR');
+            const roy = awardRec.awards.find((a) => a.award === 'ROY');
             const oroy = awardRec.awards.find((a) => a.award === 'OROY');
             const droy = awardRec.awards.find((a) => a.award === 'DROY');
+            const cpoy = awardRec.awards.find((a) => a.award === 'CPOY');
             extraNews.push({
               id: `news_awards_${prev.seasonYear}`,
               week: 22,
               category: 'GAME',
               headline: `${prev.seasonYear} NFL Season Awards & Rewards Announced!`,
-              detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName}. Progression boosts & club bonuses applied!`,
+              detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · ROY: ${roy?.recipientName} · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName} · CPOY: ${cpoy?.recipientName}. Progression boosts & club bonuses applied!`,
             });
           }
 
@@ -845,14 +869,16 @@ export default function App() {
             curSeasonAwards = [awardRec, ...curSeasonAwards].slice(0, 50);
             const mvp = awardRec.awards.find((a) => a.award === 'MVP');
             const coty = awardRec.awards.find((a) => a.award === 'COACH_OF_THE_YEAR');
+            const roy = awardRec.awards.find((a) => a.award === 'ROY');
             const oroy = awardRec.awards.find((a) => a.award === 'OROY');
             const droy = awardRec.awards.find((a) => a.award === 'DROY');
+            const cpoy = awardRec.awards.find((a) => a.award === 'CPOY');
             extraNews.push({
               id: `news_awards_sb_${prev.seasonYear}`,
               week: 22,
               category: 'GAME',
               headline: `${prev.seasonYear} NFL Season Awards & Rewards Announced!`,
-              detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName}. Progression boosts & club bonuses applied!`,
+              detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · ROY: ${roy?.recipientName} · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName} · CPOY: ${cpoy?.recipientName}. Progression boosts & club bonuses applied!`,
             });
           }
 
@@ -934,15 +960,17 @@ export default function App() {
             curSeasonAwards = [awardRec, ...curSeasonAwards].slice(0, 50);
             const mvp = awardRec.awards.find((a) => a.award === 'MVP');
             const coty = awardRec.awards.find((a) => a.award === 'COACH_OF_THE_YEAR');
+            const roy = awardRec.awards.find((a) => a.award === 'ROY');
             const oroy = awardRec.awards.find((a) => a.award === 'OROY');
             const droy = awardRec.awards.find((a) => a.award === 'DROY');
+            const cpoy = awardRec.awards.find((a) => a.award === 'CPOY');
             curNews = [
               {
                 id: `news_awards_w19_${prev.seasonYear}`,
                 week: 19,
                 category: 'GAME',
                 headline: `${prev.seasonYear} NFL Season Awards & Rewards Announced!`,
-                detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName}. Progression boosts & club bonuses applied!`,
+                detail: `MVP: ${mvp?.recipientName} (${mvp?.teamAbbr}) · COTY: ${coty?.recipientName} (${coty?.teamAbbr}) · ROY: ${roy?.recipientName} · OROY: ${oroy?.recipientName} · DROY: ${droy?.recipientName} · CPOY: ${cpoy?.recipientName}. Progression boosts & club bonuses applied!`,
               },
               ...curNews,
             ];
@@ -2681,6 +2709,7 @@ export default function App() {
                 {(
                   [
                     ['GAMEDAY', 'Game Day'],
+                    ['LOCKER_ROOM', 'Locker Room'],
                     ['PRACTICE', 'Practice & Film'],
                     ['STATS', 'Game Stats'],
                     ['STANDINGS', 'Standings & Playoffs'],
@@ -2697,6 +2726,7 @@ export default function App() {
                     key={id}
                     onClick={() => {
                       if (id === 'STANDINGS') setStandingsTabHint('PLAYOFFS');
+                      if (id === 'LOCKER_ROOM') setLockerRoomTabHint('COACH_MEETINGS');
                       setActiveTab(id);
                     }}
                     className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap shrink-0 transition-colors ${
@@ -2758,6 +2788,12 @@ export default function App() {
                 res.mvpLine
               )
             }
+            onEnterLockerRoom={() => {
+              setLockerRoomTabHint('AFTER_GAME');
+              setActiveGameId(null);
+              setAppMode('FRANCHISE');
+              setActiveTab('LOCKER_ROOM');
+            }}
             onExitGame={() => setActiveGameId(null)}
           />
         ) : appMode === 'INTRO' ? (
@@ -3260,7 +3296,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* SEASON-END AWARDS SPOTLIGHT (MVP, COTY, OROY, DROY, OPOY, DPOY) */}
+                {/* SEASON-END AWARDS SPOTLIGHT (MVP, COTY, OPOY, DPOY, ROY, OROY, DROY, CPOY) */}
                 {(() => {
                   const currentAwards = state.seasonAwards.find(
                     (r) => r.seasonYear === state.seasonYear
@@ -3285,7 +3321,7 @@ export default function App() {
                           View All Awards &amp; Rewards →
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         {currentAwards.awards.map((item) => (
                           <div
                             key={item.award}
@@ -3317,6 +3353,16 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="font-display font-bold text-2xl text-white">Recent Franchise &amp; League Wire</h2>
                     <div className="flex items-center gap-4 text-xs">
+                      <button
+                        onClick={() => {
+                          setLockerRoomTabHint('COACH_MEETINGS');
+                          setActiveTab('LOCKER_ROOM');
+                        }}
+                        className="text-slate-300 hover:text-amber-300 font-medium flex items-center gap-1"
+                      >
+                        <Users className="w-3.5 h-3.5 text-amber-400" />
+                        Locker Room &amp; Coaches
+                      </button>
                       <button
                         onClick={() => setAppMode('OPERATIONS')}
                         className="text-slate-300 hover:text-amber-300 font-medium flex items-center gap-1"
@@ -3445,6 +3491,123 @@ export default function App() {
                 retiredPlayers={state.retiredPlayers}
                 currentSeasonYear={state.seasonYear}
                 onElectToHallOfFame={handleElectToHallOfFame}
+              />
+            )}
+
+            {activeTab === 'LOCKER_ROOM' && (
+              <LockerRoomView
+                key={`lr_${lockerRoomTabHint}`}
+                userTeam={userTeam}
+                teams={state.teams}
+                players={state.players}
+                schedule={state.schedule}
+                preseasonSchedule={state.preseasonSchedule}
+                currentWeek={state.currentWeek}
+                seasonYear={state.seasonYear}
+                userNextGame={userNextGame}
+                completedActions={state.lockerRoomActionsDone ?? {}}
+                initialSubTab={lockerRoomTabHint}
+                onExecuteDirective={(payload: LockerRoomDirectivePayload) => {
+                  setState((prev) => {
+                    if (prev.lockerRoomActionsDone?.[payload.actionKey]) return prev;
+                    const nextActions = {
+                      ...(prev.lockerRoomActionsDone ?? {}),
+                      [payload.actionKey]: payload.title,
+                    };
+                    let boostedCount = 0;
+                    const nextPlayers = prev.players.map((p) => {
+                      if (p.teamId !== prev.userTeamId || boostedCount >= 3) return p;
+                      if (payload.effectType === 'MORALE_AWR' && p.ovr >= 78) {
+                        boostedCount++;
+                        return { ...p, awr: Math.min(99, p.awr + 1) };
+                      }
+                      if (payload.effectType === 'OFFENSE_SKILL' && ['QB', 'WR', 'TE', 'RB'].includes(p.position)) {
+                        boostedCount++;
+                        return {
+                          ...p,
+                          awr: Math.min(99, p.awr + 1),
+                          cth: p.cth ? Math.min(99, p.cth + 1) : p.cth,
+                          tha: p.tha ? Math.min(99, p.tha + 1) : p.tha,
+                        };
+                      }
+                      if (payload.effectType === 'DEFENSE_STOP' && ['DL', 'LB', 'CB', 'S'].includes(p.position)) {
+                        boostedCount++;
+                        return {
+                          ...p,
+                          awr: Math.min(99, p.awr + 1),
+                          tkl: p.tkl ? Math.min(99, p.tkl + 1) : p.tkl,
+                        };
+                      }
+                      if (payload.effectType === 'SPECIAL_TEAMS' && ['K', 'P', 'WR', 'CB'].includes(p.position)) {
+                        boostedCount++;
+                        return { ...p, awr: Math.min(99, p.awr + 2) };
+                      }
+                      return p;
+                    });
+                    const nextTeams = prev.teams.map((tm) => {
+                      if (tm.id !== prev.userTeamId) return tm;
+                      if (payload.effectType === 'MORALE_AWR') {
+                        return { ...tm, fanInterest: Math.min(100, tm.fanInterest + 2) };
+                      }
+                      if (payload.effectType === 'CAP_SCOUT') {
+                        return { ...tm, ownerFunds: Number((tm.ownerFunds + 3).toFixed(1)) };
+                      }
+                      return tm;
+                    });
+                    return {
+                      ...prev,
+                      teams: nextTeams,
+                      players: nextPlayers,
+                      scoutingPoints:
+                        payload.effectType === 'CAP_SCOUT'
+                          ? prev.scoutingPoints + 2
+                          : prev.scoutingPoints,
+                      lockerRoomActionsDone: nextActions,
+                      news: [
+                        {
+                          id: `news_lr_${Date.now()}`,
+                          week: prev.currentWeek,
+                          category: 'GAME' as const,
+                          headline: `Locker Room Briefing: ${payload.title}`,
+                          detail: payload.summary,
+                          teamId: prev.userTeamId,
+                        },
+                        ...prev.news,
+                      ].slice(0, 60),
+                    };
+                  });
+                }}
+                onDeliverPostGameSpeech={(payload: PostGameSpeechPayload) => {
+                  setState((prev) => {
+                    if (prev.lockerRoomActionsDone?.[payload.actionKey]) return prev;
+                    const nextActions = {
+                      ...(prev.lockerRoomActionsDone ?? {}),
+                      [payload.actionKey]: payload.stanceTitle,
+                    };
+                    const nextTeams = prev.teams.map((tm) =>
+                      tm.id === prev.userTeamId
+                        ? { ...tm, fanInterest: Math.min(100, tm.fanInterest + payload.fanDelta) }
+                        : tm
+                    );
+                    return {
+                      ...prev,
+                      teams: nextTeams,
+                      lockerRoomActionsDone: nextActions,
+                      news: [
+                        {
+                          id: `news_post_${Date.now()}`,
+                          week: prev.currentWeek,
+                          category: 'GAME' as const,
+                          headline: `After-Game Locker Room: ${payload.stanceTitle}`,
+                          detail: payload.quote,
+                          teamId: prev.userTeamId,
+                        },
+                        ...prev.news,
+                      ].slice(0, 60),
+                    };
+                  });
+                }}
+                onGoToGameDay={() => setActiveTab('GAMEDAY')}
               />
             )}
 

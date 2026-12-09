@@ -29,6 +29,8 @@ import {
   ScheduledGame,
   Team,
 } from '../types/nfl';
+import { LOCKER_ROOM_POSTGAME_LOSS_IMAGE, LOCKER_ROOM_POSTGAME_WIN_IMAGE } from '../data/nfl2026Teams';
+import { GameBallTrophySvg } from './LockerRoomView';
 import { audioEngine } from '../utils/audioEngine';
 import { getTeamRoster } from '../utils/franchiseEngine';
 
@@ -46,6 +48,7 @@ interface LiveGameCanvasProps {
   onDifficultyChange: (d: Difficulty) => void;
   onSetTeamStarterOverride?: (teamId: string, position: Position, playerId: string) => void;
   onGameComplete: (result: GameResultPayload) => void;
+  onEnterLockerRoom?: () => void;
   onExitGame: () => void;
 }
 
@@ -440,6 +443,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   onDifficultyChange,
   onSetTeamStarterOverride,
   onGameComplete,
+  onEnterLockerRoom,
   onExitGame,
 }) => {
   const resumeData = savedState && savedState.gameId === game.id ? savedState : null;
@@ -514,6 +518,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       : [`Welcome to ${homeTeam.stadium.name} in ${homeTeam.city} for ${awayTeam.city} at ${homeTeam.city}!`]
   );
   const [showBoxScore, setShowBoxScore] = useState(false);
+  const [postGameTab, setPostGameTab] = useState<'LOCKER_ROOM' | 'BOX_SCORE'>('LOCKER_ROOM');
+  const [postGameImgErr, setPostGameImgErr] = useState(false);
 
   // Kick meter state
   const [kickType, setKickType] = useState<'FG' | 'PAT'>(resumeData?.kickType ?? 'FG');
@@ -666,23 +672,28 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     }, duration);
   }, []);
 
+  const quarterScoresRef = useRef<{ home: number[]; away: number[] }>(quarterScores);
+  quarterScoresRef.current = quarterScores;
+
   const addPoints = useCallback(
-    (side: 'home' | 'away', pts: number, qtr: number) => {
+    (side: 'home' | 'away', pts: number, qtr: number): { home: number[]; away: number[] } => {
       if (side === 'home') {
         setHomeScore((s) => s + pts);
       } else {
         setAwayScore((s) => s + pts);
       }
-      setQuarterScores((prev) => {
-        const idx = qtr - 1;
-        const h = [...prev.home];
-        const a = [...prev.away];
-        while (h.length <= idx) h.push(0);
-        while (a.length <= idx) a.push(0);
-        if (side === 'home') h[idx] += pts;
-        else a[idx] += pts;
-        return { home: h, away: a };
-      });
+      const prev = quarterScoresRef.current;
+      const idx = qtr - 1;
+      const h = [...prev.home];
+      const a = [...prev.away];
+      while (h.length <= idx) h.push(0);
+      while (a.length <= idx) a.push(0);
+      if (side === 'home') h[idx] += pts;
+      else a[idx] += pts;
+      const next = { home: h, away: a };
+      quarterScoresRef.current = next;
+      setQuarterScores(next);
+      return next;
     },
     []
   );
@@ -1417,8 +1428,17 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         if (curHome !== curAway) {
           finishMatch(curHome, curAway, curQScores, false);
         } else {
-          // Enter NFL OVERTIME with a kickoff!
+          // Tied after 4 quarters -> Sudden-Death Overtime (first FG or TD wins)
           const firstOtSide: 'home' | 'away' = Math.random() > 0.5 ? 'away' : 'home';
+          const otScores = {
+            home: [...curQScores.home],
+            away: [...curQScores.away],
+          };
+          while (otScores.home.length < 5) otScores.home.push(0);
+          while (otScores.away.length < 5) otScores.away.push(0);
+          quarterScoresRef.current = otScores;
+          setQuarterScores(otScores);
+
           quarterRef.current = 5;
           setQuarter(5);
           setClockSeconds(Math.min(10 * 60, quarterLength * 60));
@@ -1435,33 +1455,39 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           setToGo(10);
           setKickoffContext('OVERTIME');
           setupKickoffFormation(firstOtSide, 5);
-          flashBanner('OVERTIME · KICKOFF!', 2500);
-          addLog(`OVERTIME! ${firstOtSide === 'home' ? homeTeam.abbr : awayTeam.abbr} wins the coin toss and elects to receive.`);
+          flashBanner('OVERTIME · FIRST SCORE WINS!', 2600);
+          addLog(
+            `SUDDEN-DEATH OVERTIME! Tied ${curAway}-${curHome} after Q4. ${firstOtSide === 'home' ? homeTeam.abbr : awayTeam.abbr} wins the toss and receives — first Field Goal or Touchdown wins!`
+          );
           setPhaseSynced('KICKOFF');
         }
       } else {
         // End of an Overtime period (quarter >= 5)
         if (curHome !== curAway) {
           finishMatch(curHome, curAway, curQScores, true);
-        } else if (game.isPlayoff) {
-          // Playoff OT continues until winner; reset 2 timeouts at start of every 2 OT periods
+        } else {
+          // Sudden death continues until a team scores by Field Goal or Touchdown
           const nextQ = quarter + 1;
+          const nextOtScores = {
+            home: [...curQScores.home],
+            away: [...curQScores.away],
+          };
+          while (nextOtScores.home.length < nextQ) nextOtScores.home.push(0);
+          while (nextOtScores.away.length < nextQ) nextOtScores.away.push(0);
+          quarterScoresRef.current = nextOtScores;
+          setQuarterScores(nextOtScores);
+
           quarterRef.current = nextQ;
           setQuarter(nextQ);
-          setClockSeconds(quarterLength * 60);
+          setClockSeconds(Math.min(10 * 60, quarterLength * 60));
           if (nextQ % 2 === 1) {
             setHomeTimeouts(2);
             setAwayTimeouts(2);
             homeTimeoutsRef.current = 2;
             awayTimeoutsRef.current = 2;
           }
-          flashBanner(`OVERTIME PERIOD ${quarter - 3}`, 2200);
-          addLog('Playoff Overtime continues — sudden death!');
-        } else {
-          // Regular season tie
-          flashBanner('FINAL — TIE GAME', 2500);
-          addLog('Overtime clock expired. Game ends in an official NFL tie.');
-          finishMatch(curHome, curAway, curQScores, true);
+          flashBanner(`OVERTIME PERIOD ${quarter - 3} · SUDDEN DEATH`, 2200);
+          addLog(`Sudden-Death Overtime continues into ${quarter - 3}OT — first Field Goal or Touchdown wins!`);
         }
       }
     },
@@ -1476,7 +1502,6 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       finishMatch,
       homeTeam.abbr,
       awayTeam.abbr,
-      game.isPlayoff,
       setupKickoffFormation,
       setPhaseSynced,
     ]
@@ -1734,7 +1759,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             lastHuddleRunoffRef.current = null;
           }
           timeoutStoppedClockRef.current = false;
-          advanceClockAndQuarter(effectiveBurn, projH, projA, quarterScores);
+          advanceClockAndQuarter(effectiveBurn, projH, projA, quarterScoresRef.current);
           setPhaseSynced((p) => (p === 'GAME_OVER' || p === 'HALFTIME' || p === 'KICKOFF' ? p : 'PLAY_CALL'));
         }, delayMs);
       };
@@ -1751,48 +1776,40 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
       if (outcome.type === 'PUNT' && outcome.puntOppSpot !== undefined) {
         if (quarter >= 5) {
-          const nextOt = otPossessionsDone + 1;
-          setOtPossessionsDone(nextOt);
-          if (nextOt >= 2 && projectedHome !== projectedAway) {
-            finishMatch(projectedHome, projectedAway, quarterScores, true);
-            return;
-          }
+          setOtPossessionsDone((n) => n + 1);
         }
         flipPossession(outcome.puntOppSpot);
-        advanceClockAndQuarter(10, projectedHome, projectedAway, quarterScores);
+        advanceClockAndQuarter(10, projectedHome, projectedAway, quarterScoresRef.current);
         setPhaseSynced((p) => (p === 'GAME_OVER' || p === 'HALFTIME' || p === 'KICKOFF' ? p : 'PLAY_CALL'));
         return;
       }
 
       if (outcome.type === 'KICK_MISS') {
         if (quarter >= 5) {
-          const nextOt = otPossessionsDone + 1;
-          setOtPossessionsDone(nextOt);
-          if (nextOt >= 2 && projectedHome !== projectedAway) {
-            finishMatch(projectedHome, projectedAway, quarterScores, true);
-            return;
-          }
+          setOtPossessionsDone((n) => n + 1);
         }
         const oppSpot = Math.max(20, Math.min(80, 100 - Math.max(20, ballOn - 7)));
         flipPossession(oppSpot);
-        advanceClockAndQuarter(5, projectedHome, projectedAway, quarterScores);
+        advanceClockAndQuarter(5, projectedHome, projectedAway, quarterScoresRef.current);
         setPhaseSynced((p) => (p === 'GAME_OVER' || p === 'HALFTIME' || p === 'KICKOFF' ? p : 'PLAY_CALL'));
         return;
       }
 
       if (outcome.type === 'TOUCHDOWN') {
         audioEngine.playTouchdownHorn();
-        flashBanner(`TOUCHDOWN ${offTeam.abbr}!`, 2400);
         if (possession === 'home') projectedHome += 6;
         else projectedAway += 6;
-        addPoints(possession, 6, quarter);
+        const nextQScores = addPoints(possession, 6, quarter);
 
-        if (quarter >= 5 && otPossessionsDone >= 1 && projectedHome !== projectedAway) {
+        if (quarter >= 5) {
+          flashBanner(`WALK-OFF OVERTIME TD! ${offTeam.abbr} WINS!`, 2600);
+          addLog(`${offTeam.abbr} scores a walk-off Overtime Touchdown to win ${projectedAway}–${projectedHome}!`);
           scheduleTimer(() => {
-            finishMatch(projectedHome, projectedAway, quarterScores, true);
-          }, 1400);
+            finishMatch(projectedHome, projectedAway, nextQScores, true);
+          }, 1500);
           return;
         }
+        flashBanner(`TOUCHDOWN ${offTeam.abbr}!`, 2400);
         scheduleTimer(() => {
           setPhaseSynced('PAT_CHOICE');
         }, 1200);
@@ -1801,16 +1818,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
       if (outcome.type === 'SAFETY') {
         audioEngine.playWhistle(false);
-        flashBanner(`SAFETY! +2 ${defTeam.abbr}`, 2200);
         const defSide = possession === 'home' ? 'away' : 'home';
         if (defSide === 'home') projectedHome += 2;
         else projectedAway += 2;
-        addPoints(defSide, 2, quarter);
+        const nextQScores = addPoints(defSide, 2, quarter);
 
         if (quarter >= 5) {
-          scheduleTimer(() => finishMatch(projectedHome, projectedAway, quarterScores, true), 1200);
+          flashBanner(`WALK-OFF SAFETY! ${defTeam.abbr} WINS!`, 2600);
+          addLog(`${defTeam.abbr} records a walk-off Safety in Overtime to win ${projectedAway}–${projectedHome}!`);
+          scheduleTimer(() => finishMatch(projectedHome, projectedAway, nextQScores, true), 1300);
           return;
         }
+        flashBanner(`SAFETY! +2 ${defTeam.abbr}`, 2200);
         flipPossession(35);
         schedulePostPlayClockAdvance(timeBurned, projectedHome, projectedAway, 1200, false);
         return;
@@ -1821,12 +1840,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         flashBanner(`INTERCEPTED BY ${defTeam.abbr}!`, 2100);
         const newSpot = 100 - Math.max(5, Math.min(95, outcome.newBallOn));
         if (quarter >= 5) {
-          const nextOtDone = otPossessionsDone + 1;
-          setOtPossessionsDone(nextOtDone);
-          if (nextOtDone >= 2 && projectedHome !== projectedAway) {
-            scheduleTimer(() => finishMatch(projectedHome, projectedAway, quarterScores, true), 1200);
-            return;
-          }
+          setOtPossessionsDone((n) => n + 1);
         }
         flipPossession(newSpot);
         schedulePostPlayClockAdvance(timeBurned, projectedHome, projectedAway, 1200, false);
@@ -1868,12 +1882,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       } else if (down >= 4) {
         flashBanner('TURNOVER ON DOWNS!', 1600);
         if (quarter >= 5) {
-          const nextOtDone = otPossessionsDone + 1;
-          setOtPossessionsDone(nextOtDone);
-          if (nextOtDone >= 2 && projectedHome !== projectedAway) {
-            scheduleTimer(() => finishMatch(projectedHome, projectedAway, quarterScores, true), 1200);
-            return;
-          }
+          setOtPossessionsDone((n) => n + 1);
         }
         flipPossession(100 - spot);
       } else {
@@ -1895,12 +1904,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       clockSeconds,
       handleCallTimeout,
       advanceClockAndQuarter,
-      quarterScores,
-      otPossessionsDone,
       finishMatch,
       flipPossession,
       ballOn,
       flashBanner,
+      addLog,
       offTeam.abbr,
       addPoints,
       defTeam.abbr,
@@ -1976,7 +1984,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         // Pre-snap dead ball foul stops clock (0s burned)
         setPhaseSynced('PLAY_CALL');
       } else {
-        advanceClockAndQuarter(livePlaySecs, homeScore, awayScore, quarterScores);
+        advanceClockAndQuarter(livePlaySecs, homeScore, awayScore, quarterScoresRef.current);
         setPhaseSynced((p) => (p === 'GAME_OVER' || p === 'HALFTIME' || p === 'KICKOFF' ? p : 'PLAY_CALL'));
       }
     },
@@ -1991,7 +1999,6 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       advanceClockAndQuarter,
       homeScore,
       awayScore,
-      quarterScores,
     ]
   );
 
@@ -2209,15 +2216,10 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         addLog(`${offTeam.abbr} punts ${net} yards. ${defTeam.abbr} takes over at their ${oppSpot}.`);
         flashBanner(`PUNT · ${net} YDS`, 1300);
         if (quarter >= 5) {
-          const nextOt = otPossessionsDone + 1;
-          setOtPossessionsDone(nextOt);
-          if (nextOt >= 2 && homeScore !== awayScore) {
-            finishMatch(homeScore, awayScore, quarterScores, true);
-            return;
-          }
+          setOtPossessionsDone((n) => n + 1);
         }
         flipPossession(oppSpot);
-        advanceClockAndQuarter(10, homeScore, awayScore, quarterScores);
+        advanceClockAndQuarter(10, homeScore, awayScore, quarterScoresRef.current);
         return;
       }
 
@@ -2313,11 +2315,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       const pts = type === 'PAT' ? 1 : 3;
       let nextHome = homeScore;
       let nextAway = awayScore;
+      let updatedQScores = quarterScoresRef.current;
 
       if (good) {
         if (possession === 'home') nextHome += pts;
         else nextAway += pts;
-        addPoints(possession, pts, quarter);
+        updatedQScores = addPoints(possession, pts, quarter);
+        if (quarter >= 5 && type === 'FG') {
+          flashBanner(`WALK-OFF FIELD GOAL! ${offTeam.abbr} WINS!`, 2500);
+          addLog(`${offTeam.abbr} drills the walk-off ${distance}-yard Field Goal in Overtime to win ${nextAway}–${nextHome}!`);
+          scheduleTimer(() => finishMatch(nextHome, nextAway, updatedQScores, true), 1300);
+          return;
+        }
         flashBanner(type === 'PAT' ? 'EXTRA POINT GOOD!' : `FIELD GOAL GOOD (${distance} YDS)!`, 1900);
         addLog(`${offTeam.abbr} converts the ${distance}-yard ${type === 'PAT' ? 'PAT' : 'Field Goal'} (+${pts}).`);
       } else {
@@ -2326,18 +2335,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
 
       if (quarter >= 5) {
-        const nextOt = otPossessionsDone + 1;
-        setOtPossessionsDone(nextOt);
-        // In OT: if 2nd team finished possessing and score isn't tied, game over!
-        if (nextOt >= 2 && nextHome !== nextAway) {
-          scheduleTimer(() => finishMatch(nextHome, nextAway, quarterScores, true), 1200);
-          return;
-        }
-        // If 1st team scored TD earlier and 2nd team just failed PAT or scored FG, handled above
-        if (type === 'PAT' && otFirstTeam && possession !== otFirstTeam && nextHome !== nextAway) {
-          scheduleTimer(() => finishMatch(nextHome, nextAway, quarterScores, true), 1200);
-          return;
-        }
+        setOtPossessionsDone((n) => n + 1);
       }
 
       const receivingSide: 'home' | 'away' = possession === 'home' ? 'away' : 'home';
@@ -2347,18 +2345,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         const oppSpot = Math.max(20, Math.min(80, 100 - Math.max(20, ballOn - 7)));
         flipPossession(oppSpot);
         scheduleTimer(() => {
-          advanceClockAndQuarter(5, nextHome, nextAway, quarterScores);
+          advanceClockAndQuarter(5, nextHome, nextAway, updatedQScores);
           setPhaseSynced((p) => (p === 'GAME_OVER' || p === 'HALFTIME' || p === 'KICKOFF' ? p : 'PLAY_CALL'));
         }, 1100);
         return;
       }
 
-      // Made Field Goal or Extra Point (good or missed PAT) -> Scoring team kicks off!
+      // Made Field Goal or Extra Point (good or missed PAT) -> Scoring team kicks off unless Q4 expired into OT!
       scheduleTimer(() => {
+        const prevQ = quarterRef.current;
         if (type === 'FG') {
-          advanceClockAndQuarter(5, nextHome, nextAway, quarterScores);
+          advanceClockAndQuarter(5, nextHome, nextAway, updatedQScores);
         }
-        if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME') {
+        const enteredOt = prevQ === 4 && quarterRef.current >= 5;
+        if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
           beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE');
         }
       }, 1100);
@@ -2377,9 +2377,6 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       addLog,
       offTeam.abbr,
       defTeam.abbr,
-      otPossessionsDone,
-      otFirstTeam,
-      quarterScores,
       finishMatch,
       flipPossession,
       advanceClockAndQuarter,
@@ -4116,21 +4113,25 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     let wasOt = quarter >= 5;
     if (h === a) {
       wasOt = true;
+      const otIdx = Math.max(4, quarter - 1);
+      while (qH.length <= otIdx) qH.push(0);
+      while (qA.length <= otIdx) qA.push(0);
+      const otPts = Math.random() < 0.55 ? 3 : 6; // Sudden-death FG or TD
       const winHome = Math.random() + (hOvr - aOvr) * 0.015 >= 0.5;
       if (winHome) {
-        qH.push(3);
-        qA.push(0);
-        h += 3;
+        qH[otIdx] += otPts;
+        h += otPts;
       } else {
-        qH.push(0);
-        qA.push(3);
-        a += 3;
+        qA[otIdx] += otPts;
+        a += otPts;
       }
     }
+    const nextQScores = { home: qH, away: qA };
+    quarterScoresRef.current = nextQScores;
     setHomeScore(h);
     setAwayScore(a);
-    setQuarterScores({ home: qH, away: qA });
-    finishMatch(h, a, { home: qH, away: qA }, wasOt);
+    setQuarterScores(nextQScores);
+    finishMatch(h, a, nextQScores, wasOt);
   };
 
   // Setup formation on resume so 22 players appear at saved ball spot with latest rosters
@@ -4264,7 +4265,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     setQuarter(1);
     setHomeScore(0);
     setAwayScore(0);
-    setQuarterScores({ home: [0, 0, 0, 0], away: [0, 0, 0, 0] });
+    const resetQScores = { home: [0, 0, 0, 0], away: [0, 0, 0, 0] };
+    quarterScoresRef.current = resetQScores;
+    setQuarterScores(resetQScores);
     setHomeTimeouts(3);
     setAwayTimeouts(3);
     homeTimeoutsRef.current = 3;
@@ -4777,7 +4780,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                   : kickoffContext === 'HALFTIME'
                     ? '2ND HALF KICKOFF'
                     : kickoffContext === 'OVERTIME'
-                      ? 'OVERTIME KICKOFF'
+                      ? 'OVERTIME KICKOFF · NEXT FG OR TD WINS'
                       : 'KICKOFF'}
               </span>
               <span className="text-xs text-slate-200 font-semibold">
@@ -5149,74 +5152,287 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           </div>
         )}
 
-        {/* GAME OVER SUMMARY OVERLAY */}
-        {phase === 'GAME_OVER' && (
-          <div className="fixed inset-x-0 top-12 bottom-0 z-30 bg-[#0B0F17]/92 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-            <div className="rounded-xl bg-[#131A26] border border-amber-500/40 p-5 max-w-xl w-full space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-amber-400 font-semibold">
-                    FINAL SCORE {quarter >= 5 ? '· OVERTIME' : ''}
+        {/* GAME OVER + AFTER-GAME LOCKER ROOM OVERLAY */}
+        {phase === 'GAME_OVER' && (() => {
+          const userTeamObj = isUserInGame
+            ? userSide === 'home'
+              ? homeTeam
+              : awayTeam
+            : homeScore >= awayScore
+              ? homeTeam
+              : awayTeam;
+          const oppScoreVal = isUserInGame
+            ? userSide === 'home'
+              ? awayScore
+              : homeScore
+            : homeScore >= awayScore
+              ? awayScore
+              : homeScore;
+          const userScoreVal = isUserInGame
+            ? userSide === 'home'
+              ? homeScore
+              : awayScore
+            : Math.max(homeScore, awayScore);
+          const userWon = userScoreVal > oppScoreVal;
+          const sortedEntries = Object.values(boxScoreRef.current)
+            .filter((e) => e.passYds > 0 || e.rushYds !== 0 || e.rec > 0 || e.tackles > 0 || e.sacks > 0 || e.defInt > 0)
+            .sort(
+              (a, b) =>
+                (b.passYds * 0.05 + b.passTD * 6 + b.rushYds * 0.1 + b.rushTD * 6 + b.recYds * 0.1 + b.recTD * 6 + b.defInt * 8 + b.sacks * 4) -
+                (a.passYds * 0.05 + a.passTD * 6 + a.rushYds * 0.1 + a.rushTD * 6 + a.recYds * 0.1 + a.recTD * 6 + a.defInt * 8 + a.sacks * 4)
+            );
+          const mvpEntry = sortedEntries[0];
+          const mvpName = mvpEntry?.name ?? `${userTeamObj.abbr} Team Captain`;
+          const mvpLine = mvpEntry
+            ? mvpEntry.passYds > 0
+              ? `${mvpEntry.passYds} PASS YDS · ${mvpEntry.passTD} TD`
+              : mvpEntry.rushYds >= mvpEntry.recYds && mvpEntry.rushYds > 0
+                ? `${mvpEntry.rushYds} RUSH YDS · ${mvpEntry.rushTD} TD`
+                : mvpEntry.recYds > 0
+                  ? `${mvpEntry.rec} REC · ${mvpEntry.recYds} YDS · ${mvpEntry.recTD} TD`
+                  : `${mvpEntry.tackles} TKL · ${mvpEntry.sacks} SCK · ${mvpEntry.defInt} INT`
+            : 'Championship Composure';
+          const lockerCoach = userTeamObj.coaches.hc;
+
+          return (
+            <div className="fixed inset-x-0 top-12 bottom-0 z-30 bg-[#0B0F17]/94 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+              <div className="rounded-xl bg-[#111722] border border-amber-500/40 max-w-3xl w-full overflow-hidden shadow-2xl my-auto">
+                {/* Top Final Scoreboard Strip */}
+                <div className="p-4 sm:p-5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 bg-[#0B1018]">
+                  <div>
+                    <div className="text-xs font-mono-tabular text-amber-400 font-semibold">
+                      FINAL SCORE {quarter >= 5 ? '· SUDDEN-DEATH OVERTIME' : ''}
+                    </div>
+                    <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-0.5">
+                      {homeScore > awayScore
+                        ? `${homeTeam.city} ${homeTeam.name} Win ${homeScore}–${awayScore}`
+                        : awayScore > homeScore
+                          ? `${awayTeam.city} ${awayTeam.name} Win ${awayScore}–${homeScore}`
+                          : `Final ${awayScore}–${homeScore}`}
+                    </h3>
                   </div>
-                  <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-0.5">
-                    {homeScore > awayScore
-                      ? `${homeTeam.city} ${homeTeam.name} Win!`
-                      : awayScore > homeScore
-                        ? `${awayTeam.city} ${awayTeam.name} Win!`
-                        : 'Final — Tie Game'}
-                  </h3>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 p-1 rounded-lg bg-[#070B11] border border-white/10 text-xs">
+                      <button
+                        onClick={() => setPostGameTab('LOCKER_ROOM')}
+                        className={`px-3 py-1.5 rounded font-semibold whitespace-nowrap transition-colors ${
+                          postGameTab === 'LOCKER_ROOM'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        After-Game Locker Room
+                      </button>
+                      <button
+                        onClick={() => setPostGameTab('BOX_SCORE')}
+                        className={`px-3 py-1.5 rounded font-semibold whitespace-nowrap transition-colors ${
+                          postGameTab === 'BOX_SCORE'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Box Score
+                      </button>
+                    </div>
+                    {game.week === 22 && <Trophy className="w-8 h-8 text-amber-400 shrink-0" />}
+                  </div>
                 </div>
-                {game.week === 22 && <Trophy className="w-10 h-10 text-amber-400" />}
-              </div>
 
-              {/* Quarter by Quarter Table */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs font-mono-tabular border-collapse">
-                  <thead>
-                    <tr className="border-b border-white/10 text-slate-400">
-                      <th className="text-left py-1.5">TEAM</th>
-                      {quarterScores.home.map((_, i) => (
-                        <th key={i} className="text-center py-1.5">
-                          {i < 4 ? `Q${i + 1}` : i === 4 ? 'OT' : `${i - 3}OT`}
-                        </th>
-                      ))}
-                      <th className="text-right py-1.5 text-white">FINAL</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-b border-white/5">
-                      <td className="py-1.5 font-semibold text-white">{awayTeam.abbr}</td>
-                      {quarterScores.away.map((s, i) => (
-                        <td key={i} className="text-center py-1.5 text-slate-300">
-                          {s}
-                        </td>
-                      ))}
-                      <td className="text-right py-1.5 font-bold text-amber-400">{awayScore}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 font-semibold text-white">{homeTeam.abbr}</td>
-                      {quarterScores.home.map((s, i) => (
-                        <td key={i} className="text-center py-1.5 text-slate-300">
-                          {s}
-                        </td>
-                      ))}
-                      <td className="text-right py-1.5 font-bold text-amber-400">{homeScore}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                {postGameTab === 'LOCKER_ROOM' ? (
+                  <div className="divide-y divide-white/10">
+                    {/* Visual Locker Room Celebration / Debrief Scene */}
+                    <div className="relative min-h-[260px] flex flex-col justify-between p-5">
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background: userWon
+                            ? `radial-gradient(circle at 35% 30%, ${userTeamObj.primaryColor}45, #0B0F17 85%)`
+                            : 'radial-gradient(circle at 35% 30%, rgba(30,41,59,0.55), #080C12 85%)',
+                        }}
+                      >
+                        {!postGameImgErr && (
+                          <img
+                            src={userWon ? LOCKER_ROOM_POSTGAME_WIN_IMAGE : LOCKER_ROOM_POSTGAME_LOSS_IMAGE}
+                            alt={
+                              userWon
+                                ? `${userTeamObj.city} celebrating in post-game locker room`
+                                : `${userTeamObj.city} post-game locker room debrief`
+                            }
+                            referrerPolicy="no-referrer"
+                            onError={() => setPostGameImgErr(true)}
+                            className="w-full h-full object-cover opacity-55"
+                          />
+                        )}
+                        <div
+                          className="absolute inset-0"
+                          style={{
+                            background:
+                              'linear-gradient(180deg, rgba(8,12,18,0.35) 0%, rgba(8,12,18,0.78) 55%, rgba(8,12,18,0.96) 100%)',
+                          }}
+                        />
+                      </div>
 
-              <div className="flex justify-end">
-                <button
-                  onClick={onExitGame}
-                  className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
-                >
-                  Save &amp; Return to Franchise
-                </button>
+                      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+                        <div className="space-y-1 max-w-md">
+                          <div
+                            className={`text-xs font-mono-tabular font-bold uppercase tracking-wider ${
+                              userWon ? 'text-emerald-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {userWon ? 'Victory Locker Room' : 'Post-Game Locker Room'} · HC {lockerCoach.name}
+                          </div>
+                          <p className="text-sm text-white leading-relaxed">
+                            {userWon
+                              ? quarter >= 5
+                                ? `“Sudden-death poise when everything was on the line! That's the standard of ${userTeamObj.city} football — enjoy this win together!”`
+                                : `“Four quarters of physical, disciplined football. Every unit stepped up tonight — Game Ball goes to ${mvpName}!”`
+                              : `“Tough battle inside the arena. Hold your heads high, own the tape tomorrow morning, and get ready to answer next week.”`}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl bg-[#0A0F17]/90 border border-amber-500/35 px-4 py-3 flex items-center gap-3">
+                          <GameBallTrophySvg
+                            teamAbbr={userTeamObj.abbr}
+                            primaryColor={userTeamObj.primaryColor}
+                            secondaryColor={userTeamObj.secondaryColor}
+                            scoreLabel={`${userScoreVal}-${oppScoreVal}${quarter >= 5 ? ' OT' : ''}`}
+                          />
+                          <div className="text-left">
+                            <div className="text-[10px] font-mono-tabular font-bold text-amber-400 uppercase">
+                              {userWon ? 'Game Ball Winner' : 'Team Standout'}
+                            </div>
+                            <div className="font-display font-bold text-lg text-white leading-tight">
+                              {mvpName}
+                            </div>
+                            <div className="text-[11px] font-mono-tabular text-slate-300 mt-0.5">
+                              {mvpLine}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Top 3 Game Performers Strip */}
+                      {sortedEntries.length > 0 && (
+                        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4">
+                          {sortedEntries.slice(0, 3).map((b) => {
+                            const line =
+                              b.passYds > 0
+                                ? `${b.passYds} PASS YDS · ${b.passTD} TD`
+                                : b.rushYds >= b.recYds && b.rushYds > 0
+                                  ? `${b.rushYds} RUSH YDS · ${b.rushTD} TD`
+                                  : b.recYds > 0
+                                    ? `${b.rec} REC · ${b.recYds} YDS`
+                                    : `${b.tackles} TKL · ${b.sacks} SCK · ${b.defInt} INT`;
+                            return (
+                              <div
+                                key={b.playerId}
+                                className="rounded-lg bg-[#080C12]/90 border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-white truncate">{b.name}</div>
+                                  <div className="text-[10px] text-slate-400">{b.pos}</div>
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-amber-400 font-semibold shrink-0">
+                                  {line}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 space-y-4">
+                    {/* Quarter by Quarter Table */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs font-mono-tabular border-collapse">
+                        <thead>
+                          <tr className="border-b border-white/10 text-slate-400">
+                            <th className="text-left py-1.5">TEAM</th>
+                            {quarterScores.home.map((_, i) => (
+                              <th key={i} className="text-center py-1.5">
+                                {i < 4 ? `Q${i + 1}` : i === 4 ? 'OT' : `${i - 3}OT`}
+                              </th>
+                            ))}
+                            <th className="text-right py-1.5 text-white">FINAL</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-white/5">
+                            <td className="py-1.5 font-semibold text-white">{awayTeam.abbr}</td>
+                            {quarterScores.away.map((s, i) => (
+                              <td key={i} className="text-center py-1.5 text-slate-300">
+                                {s}
+                              </td>
+                            ))}
+                            <td className="text-right py-1.5 font-bold text-amber-400">{awayScore}</td>
+                          </tr>
+                          <tr>
+                            <td className="py-1.5 font-semibold text-white">{homeTeam.abbr}</td>
+                            {quarterScores.home.map((s, i) => (
+                              <td key={i} className="text-center py-1.5 text-slate-300">
+                                {s}
+                              </td>
+                            ))}
+                            <td className="text-right py-1.5 font-bold text-amber-400">{homeScore}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {sortedEntries.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto border-t border-white/10 pt-3">
+                        <table className="w-full text-xs font-mono-tabular">
+                          <thead>
+                            <tr className="text-slate-400 border-b border-white/10">
+                              <th className="text-left py-1">PLAYER</th>
+                              <th className="text-left py-1">POS</th>
+                              <th className="text-right py-1">PASS</th>
+                              <th className="text-right py-1">RUSH</th>
+                              <th className="text-right py-1">REC</th>
+                              <th className="text-right py-1">DEF</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sortedEntries.slice(0, 8).map((b) => (
+                              <tr key={b.playerId} className="border-b border-white/5 text-slate-200">
+                                <td className="py-1 font-sans font-medium text-white">{b.name}</td>
+                                <td className="py-1 text-slate-400">{b.pos}</td>
+                                <td className="py-1 text-right">{b.passYds}/{b.passTD}</td>
+                                <td className="py-1 text-right">{b.rushYds}/{b.rushTD}</td>
+                                <td className="py-1 text-right">{b.rec}/{b.recYds}</td>
+                                <td className="py-1 text-right">{b.tackles}T {b.sacks}S</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-4 bg-[#0B1018] border-t border-white/10 flex flex-wrap items-center justify-end gap-2.5">
+                  {onEnterLockerRoom && (
+                    <button
+                      onClick={onEnterLockerRoom}
+                      className="px-4 py-2 rounded-lg border border-white/15 hover:border-amber-400 text-slate-200 hover:text-white font-semibold text-xs whitespace-nowrap"
+                    >
+                      Open Full Locker Room &amp; Coach Debrief
+                    </button>
+                  )}
+                  <button
+                    onClick={onExitGame}
+                    className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm whitespace-nowrap"
+                  >
+                    Save &amp; Return to Franchise
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* LOWER COMPACT DECK: PLAYBOOK CALLER + LIVE PLAY-BY-PLAY */}
