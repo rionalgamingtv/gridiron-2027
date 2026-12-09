@@ -405,7 +405,7 @@ export interface ChampionRecord {
   mvpStats: string;
 }
 
-export type PlayCategory = 'RUN' | 'SHORT_PASS' | 'DEEP_PASS' | 'SPECIAL_TEAMS';
+export type PlayCategory = 'RUN' | 'SHORT_PASS' | 'MEDIUM_PASS' | 'DEEP_PASS' | 'SPECIAL_TEAMS';
 export type DefensePlayType =
   | 'COVER_2'
   | 'TAMPA_2'
@@ -435,6 +435,8 @@ export interface OffensivePlay {
   description: string;
   qbKeeper?: boolean;
   flipped?: boolean;
+  isMoviePlay?: boolean;
+  movieTitle?: string;
   routes: {
     targetIndex: number; // 0=WR1, 1=WR2, 2=TE, 3=RB
     label: string;

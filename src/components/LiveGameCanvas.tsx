@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   Shield,
+  Shuffle,
   Timer,
   Trophy,
   Users,
@@ -84,6 +85,8 @@ interface FieldEntity {
   isBlocker?: boolean;
   isRusher?: boolean;
   assignedTargetId?: string;
+  engagedTargetId?: string;
+  shedUntil?: number;
   zonePos?: { x: number; y: number };
 }
 
@@ -179,7 +182,7 @@ interface PendingPenaltyDecision {
 const FIELD_LEN = 120;
 const FIELD_WID = 53.3;
 
-// Balanced across Rookie -> All-Madden: tightens skill/reads smoothly without breaking line play
+// Balanced across Rookie -> All-Madden: Rookie opens wide run lanes & softer pursuit; All-Madden tightens gaps & sheds fast
 const DIFFICULTY_TUNING: Record<
   Difficulty,
   {
@@ -190,65 +193,99 @@ const DIFFICULTY_TUNING: Record<
     cpuOffBoost: number;
     runPursuitMult: number;
     runBlockHold: number;
+    olRunDrive: number;
+    runBlockRadius: number;
     tackleRadius: number;
     carrierBurst: number;
     brokenTackleChance: number;
     dbRunDelay: number;
+    lbRunDelay: number;
+    runSummary: string;
   }
 > = {
   ROOKIE: {
     label: 'Rookie',
-    rushMult: 0.84,
-    covTightness: 0.84,
-    intChance: 0.03,
-    cpuOffBoost: 0.86,
-    runPursuitMult: 0.80,
-    runBlockHold: 0.14,
-    tackleRadius: 1.12,
-    carrierBurst: 1.08,
-    brokenTackleChance: 0.28,
-    dbRunDelay: 0.32,
+    rushMult: 0.65,
+    covTightness: 0.65,
+    intChance: 0.01,
+    cpuOffBoost: 0.75,
+    runPursuitMult: 0.35,
+    runBlockHold: 0.01,
+    olRunDrive: 6.50,
+    runBlockRadius: 3.5,
+    tackleRadius: 0.55,
+    carrierBurst: 1.55,
+    brokenTackleChance: 0.85,
+    dbRunDelay: 1.20,
+    lbRunDelay: 0.85,
+    runSummary: 'Extremely easy running and passing. Massive rushing lanes, unstoppable OL push, wide open passing windows, and frequent broken tackles.',
   },
   PRO: {
     label: 'Pro',
-    rushMult: 0.94,
-    covTightness: 0.93,
-    intChance: 0.055,
-    cpuOffBoost: 0.95,
-    runPursuitMult: 0.90,
-    runBlockHold: 0.22,
-    tackleRadius: 1.24,
-    carrierBurst: 1.03,
-    brokenTackleChance: 0.18,
-    dbRunDelay: 0.20,
+    rushMult: 0.88,
+    covTightness: 0.84,
+    intChance: 0.035,
+    cpuOffBoost: 0.90,
+    runPursuitMult: 0.72,
+    runBlockHold: 0.08,
+    olRunDrive: 3.60,
+    runBlockRadius: 2.35,
+    tackleRadius: 0.95,
+    carrierBurst: 1.20,
+    brokenTackleChance: 0.32,
+    dbRunDelay: 0.55,
+    lbRunDelay: 0.35,
+    runSummary: 'Medium difficulty (Accessible). Balanced running lanes and fair, catchable passing windows.',
   },
   ALL_PRO: {
     label: 'All-Pro',
-    rushMult: 1.03,
-    covTightness: 1.01,
-    intChance: 0.08,
-    cpuOffBoost: 1.04,
-    runPursuitMult: 0.99,
-    runBlockHold: 0.28,
-    tackleRadius: 1.32,
-    carrierBurst: 1.00,
-    brokenTackleChance: 0.12,
-    dbRunDelay: 0.10,
+    rushMult: 1.02,
+    covTightness: 0.98,
+    intChance: 0.07,
+    cpuOffBoost: 1.02,
+    runPursuitMult: 0.92,
+    runBlockHold: 0.18,
+    olRunDrive: 2.80,
+    runBlockRadius: 1.95,
+    tackleRadius: 1.15,
+    carrierBurst: 1.05,
+    brokenTackleChance: 0.16,
+    dbRunDelay: 0.30,
+    lbRunDelay: 0.18,
+    runSummary: 'Medium difficulty (Competitive). Authentic NFL simulation balance with realistic windows and disciplined pursuit.',
   },
   ALL_MADDEN: {
     label: 'All-Madden',
-    rushMult: 1.12,
-    covTightness: 1.08,
-    intChance: 0.11,
-    cpuOffBoost: 1.12,
-    runPursuitMult: 1.07,
-    runBlockHold: 0.34,
-    tackleRadius: 1.38,
-    carrierBurst: 0.97,
-    brokenTackleChance: 0.07,
+    rushMult: 1.18,
+    covTightness: 1.15,
+    intChance: 0.14,
+    cpuOffBoost: 1.16,
+    runPursuitMult: 1.18,
+    runBlockHold: 0.40,
+    olRunDrive: 1.90,
+    runBlockRadius: 1.60,
+    tackleRadius: 1.45,
+    carrierBurst: 0.90,
+    brokenTackleChance: 0.06,
     dbRunDelay: 0.04,
+    lbRunDelay: 0.02,
+    runSummary: 'Difficult. Tight defensive boxes, lightning-fast gap fills, fierce pass rush, and disciplined coverage.',
   },
 };
+
+function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
 
 function computeNflPenaltySpot(
   prevBallOn: number,
@@ -466,7 +503,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   const [selectedDefPlay, setSelectedDefPlay] = useState<DefensivePlay>(
     () => DEFENSIVE_PLAYBOOK.find((p) => p.id === resumeData?.selectedDefPlayId) ?? DEFENSIVE_PLAYBOOK[0]
   );
-  const [playCatFilter, setPlayCatFilter] = useState<'ALL' | 'RUN' | 'SHORT_PASS' | 'DEEP_PASS' | 'SPECIAL_TEAMS'>('ALL');
+  const [playCatFilter, setPlayCatFilter] = useState<'ALL' | 'RUN' | 'SHORT_PASS' | 'MEDIUM_PASS' | 'DEEP_PASS' | 'SPECIAL_TEAMS' | 'MOVIE'>('ALL');
   const [defCatFilter, setDefCatFilter] = useState<'ALL' | 'ZONE' | 'MAN' | 'BLITZ' | 'GOAL_ST'>('ALL');
   const [playFlipped, setPlayFlipped] = useState<boolean>(false);
 
@@ -809,12 +846,15 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
       skillSpecs.forEach((sp) => {
         const route = offPlay.routes.find((r) => r.targetIndex === sp.idx);
-        const wps = route
-          ? route.waypoints.map((w) => ({
-              x: clampFieldX(sp.x + w.dx * dir),
-              y: Math.max(2, Math.min(FIELD_WID - 2, sp.y + w.dy * dir)),
-            }))
-          : undefined;
+        const isTeRunBlocker =
+          offPlay.category === 'RUN' && sp.id === 'te' && offPlay.id !== 'run_hb_draw';
+        const wps =
+          !isTeRunBlocker && route
+            ? route.waypoints.map((w) => ({
+                x: clampFieldX(sp.x + w.dx * dir),
+                y: Math.max(2, Math.min(FIELD_WID - 2, sp.y + w.dy * dir)),
+              }))
+            : undefined;
         entities.push({
           id: sp.id,
           role: sp.role,
@@ -828,10 +868,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           vy: 0,
           spd: 6.2 + ((sp.player?.spd ?? 85) - 70) * 0.09,
           ovr: sp.player?.ovr ?? 80,
-          routeIndex: sp.idx,
-          routeKey: route?.key,
+          routeIndex: isTeRunBlocker ? undefined : sp.idx,
+          routeKey: isTeRunBlocker ? undefined : route?.key,
           waypoints: wps,
           waypointIdx: 0,
+          isBlocker: isTeRunBlocker ? true : undefined,
         });
       });
 
@@ -1799,6 +1840,12 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       } else {
         audioEngine.playTackle();
         audioEngine.playWhistle(true);
+        if (outcome.isSack) {
+          flashBanner(
+            `SACK! ${outcome.yardsGained === 0 ? 'NO GAIN' : `${outcome.yardsGained} YDS`}`,
+            1500
+          );
+        }
       }
 
       const spot = Math.max(1, Math.min(99, outcome.newBallOn));
@@ -2374,10 +2421,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         initiatePlay(userOff, defChoice);
       } else if (userDef) {
         // CPU picks offense from expanded offensive playbook
-        const runPlays = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'RUN');
-        const shortPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'SHORT_PASS');
-        const deepPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'DEEP_PASS' && p.id !== 'pass_hail_mary');
-        const mixedPlays = [...runPlays, ...shortPasses, ...(tuning.cpuOffBoost > 1 ? deepPasses : deepPasses.slice(0, 3))];
+        const runPlays = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'RUN' && !p.isMoviePlay);
+        const shortPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'SHORT_PASS' && !p.isMoviePlay);
+        const mediumPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'MEDIUM_PASS' && !p.isMoviePlay);
+        const deepPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'DEEP_PASS' && p.id !== 'pass_hail_mary' && !p.isMoviePlay);
+        const mixedPlays = [...runPlays, ...shortPasses, ...mediumPasses, ...(tuning.cpuOffBoost > 1 ? deepPasses : deepPasses.slice(0, 3))];
 
         let offChoice: OffensivePlay;
         const fgDist = 100 - ballOn + 17;
@@ -2387,14 +2435,15 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           } else if (ballOn < 60) {
             offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt')!;
           } else {
-            offChoice = shortPasses[Math.floor(Math.random() * shortPasses.length)] ?? OFFENSIVE_PLAYBOOK[0];
+            const fourthPool = [...shortPasses, ...mediumPasses];
+            offChoice = fourthPool[Math.floor(Math.random() * fourthPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
           }
         } else if (clockSeconds <= 18 && (quarter === 2 || quarter >= 4) && ballOn < 75) {
           offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'pass_hail_mary') ?? deepPasses[0];
         } else if (toGo <= 2) {
           offChoice = runPlays[Math.floor(Math.random() * runPlays.length)] ?? OFFENSIVE_PLAYBOOK[0];
         } else if (toGo >= 9) {
-          const longPool = [...shortPasses, ...deepPasses];
+          const longPool = [...mediumPasses, ...deepPasses];
           offChoice = longPool[Math.floor(Math.random() * longPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
         } else {
           offChoice = mixedPlays[Math.floor(Math.random() * mixedPlays.length)] ?? OFFENSIVE_PLAYBOOK[0];
@@ -2754,12 +2803,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
         // Side-aware balanced difficulty multipliers (User Offense vs User Defense / Coach Sim)
         const scaleDefenseToDiff = cfg.userOnOffense && cfg.controlMode === 'PLAYER';
-        const defRushMult = scaleDefenseToDiff ? tuning.rushMult : 0.96;
-        const defCovMult = scaleDefenseToDiff ? tuning.covTightness : 0.96;
+        const isMovieTrick = Boolean(cfg.selectedOffPlay.isMoviePlay);
+        const defRushMult = scaleDefenseToDiff
+          ? tuning.rushMult
+          : cfg.difficulty === 'ROOKIE'
+            ? 1.03
+            : 0.98;
+        const defCovMult = (scaleDefenseToDiff ? tuning.covTightness : 0.97) * (isMovieTrick ? 0.9 : 1);
         const defPursuitMult = scaleDefenseToDiff ? tuning.runPursuitMult : 0.94;
         const defBlockHold = scaleDefenseToDiff ? tuning.runBlockHold : 0.24;
-        const defDbRunDelay = scaleDefenseToDiff ? tuning.dbRunDelay : 0.16;
-        const offCarrierBurst = scaleDefenseToDiff ? tuning.carrierBurst : tuning.cpuOffBoost;
+        const defDbRunDelay = (scaleDefenseToDiff ? tuning.dbRunDelay : 0.16) + (isMovieTrick ? 0.55 : 0);
+        const defLbRunDelay = (scaleDefenseToDiff ? tuning.lbRunDelay : 0.14) + (isMovieTrick ? 0.55 : 0);
+        const olRunDrive = scaleDefenseToDiff ? tuning.olRunDrive : 2.55;
+        const runBlockRadius = scaleDefenseToDiff ? tuning.runBlockRadius : 1.85;
+        const offCarrierBurst = (scaleDefenseToDiff ? tuning.carrierBurst : tuning.cpuOffBoost) * (isMovieTrick ? 1.08 : 1);
         const offBreakOddsBase = scaleDefenseToDiff
           ? tuning.brokenTackleChance
           : Math.max(0.05, (tuning.cpuOffBoost - 0.72) * 0.52);
@@ -2914,9 +2971,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               if (mx === 0 && my === 0) {
                 if (ent.id === 'qb' && cfg.selectedOffPlay.category !== 'RUN' && playElapsedRef.current < 0.85) {
                   mx = -0.65 * dir;
-                } else if (ent.id === 'rb' && isRbRunPlay && playElapsedRef.current < 0.18) {
+                } else if (ent.id === 'rb' && isRbRunPlay && playElapsedRef.current < 0.38) {
                   mx = 0.85 * dir;
-                  my = cfg.selectedOffPlay.runLane ? Math.sign(cfg.selectedOffPlay.runLane.dy) * dir * 0.3 : 0;
+                  my = cfg.selectedOffPlay.runLane ? Math.sign(cfg.selectedOffPlay.runLane.dy) * dir * 0.42 : 0;
                 }
               }
               const sprint = keysRef.current['Space'] ? 1.15 : 1.0;
@@ -2925,18 +2982,36 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               ent.vx = mx === 0 && my === 0 ? 0 : (mx / mag) * ent.spd * sprint * runSpeedMult;
               ent.vy = mx === 0 && my === 0 ? 0 : (my / mag) * ent.spd * sprint * runSpeedMult;
             } else if (ent.id === 'qb' && cfg.selectedOffPlay.category !== 'RUN' && !passThrownRef.current) {
-              if (playElapsedRef.current < 0.7) {
-                ent.vx = -4.2 * dir;
+              if (playElapsedRef.current < 0.72) {
+                ent.vx = -4.5 * dir;
                 ent.vy = 0;
               } else {
                 ent.vx = 0;
                 ent.vy = 0;
               }
-              const throwWindow = cfg.selectedOffPlay.category === 'DEEP_PASS' ? 1.8 : 1.3;
-              if (playElapsedRef.current > throwWindow) {
+              const isPlayAction =
+                cfg.selectedOffPlay.id.includes('pa_') ||
+                cfg.selectedOffPlay.name.toLowerCase().includes('play action');
+              const minReadTime =
+                cfg.selectedOffPlay.category === 'DEEP_PASS'
+                  ? 2.05
+                  : cfg.selectedOffPlay.category === 'MEDIUM_PASS'
+                    ? isPlayAction ? 1.82 : 1.68
+                    : 1.38;
+              if (playElapsedRef.current > minReadTime) {
+                // Check pocket pressure on CPU QB
+                let nearestRusherDist = 99;
+                for (let j = 0; j < entities.length; j++) {
+                  const df = entities[j];
+                  if (df.team !== 'def' || !df.isRusher) continue;
+                  const rd = Math.hypot(df.x - ent.x, df.y - ent.y);
+                  if (rd < nearestRusherDist) nearestRusherDist = rd;
+                }
+
                 // Smart CPU QB progression: score targets by defender separation + OVR + difficulty accuracy
                 let bestTarget: FieldEntity | null = null;
                 let bestScore = -999;
+                let bestSeparation = 0;
                 const noiseAmp = scaleDefenseToDiff ? 1.5 : Math.max(0.4, (1.2 - tuning.cpuOffBoost) * 4.5);
                 for (let j = 0; j < entities.length; j++) {
                   const t = entities[j];
@@ -2956,10 +3031,29 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                   if (score > bestScore) {
                     bestScore = score;
                     bestTarget = t;
+                    bestSeparation = minDef;
                   }
                 }
-                if (bestTarget && bestTarget.routeIndex !== undefined) {
+
+                const maxPocketHold =
+                  cfg.selectedOffPlay.category === 'DEEP_PASS'
+                    ? 3.25
+                    : cfg.selectedOffPlay.category === 'MEDIUM_PASS'
+                      ? 2.95
+                      : 2.65;
+                const underHotPressure = nearestRusherDist < 2.6;
+                const isOpenRead = bestSeparation >= (underHotPressure ? 1.4 : 1.95);
+                const shouldThrowNow =
+                  bestTarget &&
+                  bestTarget.routeIndex !== undefined &&
+                  ((isOpenRead && (!underHotPressure || Math.random() < dt * 7.5)) ||
+                    playElapsedRef.current >= maxPocketHold);
+
+                if (shouldThrowNow && bestTarget?.routeIndex !== undefined) {
                   cfg.throwToReceiver(bestTarget.routeIndex);
+                } else if (nearestRusherDist < 3.4 && playElapsedRef.current > 1.7) {
+                  // Slight pocket drift away from immediate edge pressure
+                  ent.vx = -1.3 * dir;
                 }
               }
             } else {
@@ -3001,9 +3095,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               ent.vy = 0;
             }
           } else if (ent.isBlocker) {
-            // OL block rushers on pass plays AND pick up LBs/DLs along run lanes on run plays!
+            // OL block rushers 1-on-1 on pass plays AND pick up LBs/DLs along run lanes on run plays!
             const isRunBlocking = cfg.selectedOffPlay.category === 'RUN';
-            const scanRange = isRunBlocking ? 5.6 : 4.2;
+            const scanRange = isRunBlocking ? 5.6 : 4.6;
             let target: FieldEntity | null = null;
             let bestD = Infinity;
             for (let j = 0; j < entities.length; j++) {
@@ -3011,17 +3105,29 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               if (d.team !== 'def') continue;
               if (!isRunBlocking && !d.isRusher) continue;
               if (isRunBlocking && d.role !== 'DL' && d.role !== 'LB') continue;
-              const dist = Math.hypot(d.x - ent.x, d.y - ent.y);
+              // On pass protection, avoid stacking multiple blockers onto a single rusher when blitzers are free
+              let alreadyEngaged = false;
+              if (!isRunBlocking) {
+                for (let k = 0; k < entities.length; k++) {
+                  const mate = entities[k];
+                  if (mate.team === 'off' && mate.isBlocker && mate.id !== ent.id && mate.engagedTargetId === d.id) {
+                    alreadyEngaged = true;
+                    break;
+                  }
+                }
+              }
+              const dist = Math.hypot(d.x - ent.x, d.y - ent.y) + (alreadyEngaged ? 3.0 : 0);
               if (dist < bestD) {
                 bestD = dist;
                 target = d;
               }
             }
+            ent.engagedTargetId = target && bestD < scanRange ? target.id : undefined;
             if (target && bestD < scanRange) {
-              const d = bestD || 1;
-              const blockDrive = isRunBlocking ? 2.15 : 1.45;
-              ent.vx = ((target.x - ent.x) / d) * blockDrive;
-              ent.vy = ((target.y - ent.y) / d) * blockDrive;
+              const rawDist = Math.hypot(target.x - ent.x, target.y - ent.y) || 1;
+              const blockDrive = isRunBlocking ? olRunDrive : 1.32;
+              ent.vx = ((target.x - ent.x) / rawDist) * blockDrive;
+              ent.vy = ((target.y - ent.y) / rawDist) * blockDrive;
               ent.x += ent.vx * dt;
               ent.y = Math.max(1.5, Math.min(FIELD_WID - 1.5, ent.y + ent.vy * dt));
             }
@@ -3150,13 +3256,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 def.y = Math.max(1.5, Math.min(FIELD_WID - 1.5, def.y + def.vy * dt));
                 continue;
               }
+              if (!isKickoff && isRunPlay && def.role === 'LB' && playElapsedRef.current < defLbRunDelay) {
+                def.vx = -0.35 * dir;
+                def.vy = 0;
+                def.x += def.vx * dt;
+                def.y = Math.max(1.5, Math.min(FIELD_WID - 1.5, def.y + def.vy * dt));
+                continue;
+              }
 
               const dx = pursuitTarget.x - def.x;
               const dy = pursuitTarget.y - def.y;
               const dist = Math.hypot(dx, dy) || 1;
               let blocked = false;
               if (playElapsedRef.current <= 8.5) {
-                const blockDist = isRunPlay && scaleDefenseToDiff ? 1.85 : 1.7;
+                const blockDist = isRunPlay ? runBlockRadius : 1.7;
                 for (let j = 0; j < entities.length; j++) {
                   const ol = entities[j];
                   if (ol.team === 'off' && ol.isBlocker && Math.hypot(ol.x - def.x, ol.y - def.y) < blockDist) {
@@ -3179,15 +3292,36 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             const dx = pursuitTarget.x - def.x;
             const dy = pursuitTarget.y - def.y;
             const dist = Math.hypot(dx, dy) || 1;
+            const isShedActive = Boolean(def.shedUntil && playElapsedRef.current < def.shedUntil);
             let blocked = false;
-            for (let j = 0; j < entities.length; j++) {
-              const ol = entities[j];
-              if (ol.team === 'off' && ol.isBlocker && Math.hypot(ol.x - def.x, ol.y - def.y) < 1.75) {
-                blocked = true;
-                break;
+            let blockerOvr = 78;
+            if (!isShedActive) {
+              for (let j = 0; j < entities.length; j++) {
+                const ol = entities[j];
+                if (
+                  ol.team === 'off' &&
+                  ol.isBlocker &&
+                  (ol.engagedTargetId === def.id || !ol.engagedTargetId) &&
+                  Math.hypot(ol.x - def.x, ol.y - def.y) < 1.75
+                ) {
+                  blocked = true;
+                  blockerOvr = ol.ovr;
+                  break;
+                }
               }
             }
-            const rushFactor = blocked ? 0.19 * defRushMult : 0.98 * defRushMult;
+            // Balanced pass-rush win / swim-move shed check so pockets hold ~2.2-2.7s before elite rushers break free
+            if (blocked && playElapsedRef.current > 1.15) {
+              const ovrEdge = Math.max(-0.04, (def.ovr - blockerOvr) * 0.008);
+              const timeWear = playElapsedRef.current > 2.6 ? 0.18 : 0;
+              const shedProbPerSec = Math.max(0.06, (0.11 + ovrEdge + timeWear) * defRushMult);
+              if (Math.random() < dt * shedProbPerSec) {
+                blocked = false;
+                def.shedUntil = playElapsedRef.current + 0.95;
+                def.x = clampFieldX(def.x - 0.25 * dir);
+              }
+            }
+            const rushFactor = blocked ? 0.20 * defRushMult : (isShedActive ? 1.02 : 0.96) * defRushMult;
             def.vx = (dx / dist) * def.spd * rushFactor;
             def.vy = (dy / dist) * def.spd * rushFactor;
           } else if (def.assignedTargetId) {
@@ -3438,7 +3572,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             });
           } else {
             const isUserRun = (isKickoff || (cfg.selectedOffPlay.category === 'RUN' && !passThrownRef.current)) && cfg.userOnOffense;
-            const tackleRad = isUserRun ? tuning.tackleRadius : 1.28;
+            const isPocketQb = !isKickoff && activeCarrier.id === 'qb' && cfg.selectedOffPlay.category !== 'RUN' && !passThrownRef.current;
+            const tackleRad = isUserRun ? tuning.tackleRadius : isPocketQb ? 1.35 : 1.28;
             let tackler: FieldEntity | undefined;
             if (playElapsedRef.current >= tackleImmunityUntilRef.current) {
               for (let j = 0; j < entities.length; j++) {
@@ -3451,10 +3586,13 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             }
             if (tackler) {
               const ovrEdge = (activeCarrier.ovr - tackler.ovr) * 0.004;
-              const breakOdds = Math.max(0.02, Math.min(0.55, offBreakOddsBase + ovrEdge));
+              const rawBreakOdds = Math.max(0.02, Math.min(0.6, offBreakOddsBase + ovrEdge));
+              const breakOdds = isPocketQb ? rawBreakOdds * 0.55 : rawBreakOdds;
               if (Math.random() < breakOdds) {
-                tackler.x = Math.max(1, Math.min(119, tackler.x - 1.8 * dir));
-                tackleImmunityUntilRef.current = playElapsedRef.current + 0.65;
+                tackler.x = Math.max(1, Math.min(119, tackler.x - 2.3 * dir));
+                tackleImmunityUntilRef.current =
+                  playElapsedRef.current +
+                  (cfg.difficulty === 'ROOKIE' ? 0.85 : cfg.difficulty === 'PRO' ? 0.75 : 0.65);
                 if (isUserRun) cfg.flashBanner('BROKEN TACKLE!', 900);
                 tackler = undefined;
               }
@@ -3529,7 +3667,12 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 });
               } else {
                 const yds = spot - playStartBallOnRef.current;
-                const isSack = !isKickoff && activeCarrier.id === 'qb' && cfg.selectedOffPlay.category !== 'RUN' && yds < 0;
+                const isSack =
+                  !isKickoff &&
+                  activeCarrier.id === 'qb' &&
+                  cfg.selectedOffPlay.category !== 'RUN' &&
+                  !passThrownRef.current &&
+                  yds <= 0;
                 const isPass = !isKickoff && passThrownRef.current;
                 cfg.resolvePlayOutcome({
                   type: 'TACKLE',
@@ -3539,7 +3682,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                   description: isKickoff
                     ? `${activeCarrier.name} returns the kickoff ${Math.max(0, yds)} yards to the ${spot}-yard line, tackled by ${tackler.name}.`
                     : isSack
-                      ? `SACK! ${tackler.name} brings down ${activeCarrier.name} for a loss of ${Math.abs(yds)} yards.`
+                      ? `SACK! ${tackler.name} brings down ${activeCarrier.name} for ${yds === 0 ? 'no gain' : `a loss of ${Math.abs(yds)} yards`}.`
                       : isPass
                         ? `${activeCarrier.name} catches the pass for ${yds} yards, tackled by ${tackler.name}.`
                         : `${activeCarrier.name} rushes for ${yds >= 0 ? `+${yds}` : yds} yards, stopped by ${tackler.name}.`,
@@ -3848,11 +3991,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             ) {
               ctx.fillStyle = '#F59E0B';
               ctx.beginPath();
-              ctx.arc(px, py - 15, 7, 0, Math.PI * 2);
+              ctx.arc(px, py - 24, 7, 0, Math.PI * 2);
               ctx.fill();
               ctx.font = '700 9px "JetBrains Mono", monospace';
               ctx.fillStyle = '#0B0F17';
-              ctx.fillText(ent.routeKey, px, py - 14.5);
+              ctx.fillText(ent.routeKey, px, py - 23.5);
             }
           }
 
@@ -4009,10 +4152,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   // Keep field formation synced to current yard line, possession, and quarter direction when entering PLAY_CALL
   useEffect(() => {
     if (phase === 'PLAY_CALL' && !showResumePrompt) {
-      setupFormation(selectedOffPlay, selectedDefPlay, ballOn);
+      if (userOnOffense && down === 4) {
+        const fgDist = 100 - ballOn + 17;
+        const autoPlay =
+          fgDist <= 50
+            ? OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal') ?? OFFENSIVE_PLAYBOOK[0]
+            : OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt') ?? OFFENSIVE_PLAYBOOK[0];
+        setSelectedOffPlay(autoPlay);
+        setupFormation(autoPlay, selectedDefPlay, ballOn);
+      } else {
+        setupFormation(selectedOffPlay, selectedDefPlay, ballOn);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, possession, quarter, ballOn, showResumePrompt]);
+  }, [phase, possession, quarter, ballOn, showResumePrompt, down, userOnOffense]);
 
   // Continuously persist live game progress so any game stoppage/reload/edit can resume seamlessly
   const buildSnapshot = useCallback((): SavedLiveGameState => {
@@ -4134,9 +4287,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
   const attackDir = getAttackDir(possession, quarter);
 
-  const filteredOffPlays = OFFENSIVE_PLAYBOOK.filter(
-    (p) => playCatFilter === 'ALL' || p.category === playCatFilter
-  );
+  const filteredOffPlays = OFFENSIVE_PLAYBOOK.filter((p) => {
+    if (playCatFilter === 'ALL') return true;
+    if (playCatFilter === 'MOVIE') return Boolean(p.isMoviePlay);
+    return p.category === playCatFilter;
+  });
   const filteredDefPlays = DEFENSIVE_PLAYBOOK.filter(
     (p) => defCatFilter === 'ALL' || p.category === defCatFilter
   );
@@ -4549,6 +4704,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       </button>
                     ))}
                   </div>
+                  <p className="text-[11px] text-slate-400 mt-1.5">
+                    {DIFFICULTY_TUNING[difficulty].runSummary}
+                  </p>
                 </div>
 
                 <div>
@@ -5088,6 +5246,36 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {phase === 'PLAY_CALL' && userOnOffense && (
+                <button
+                  onClick={() => {
+                    const fgDist = 100 - ballOn + 17;
+                    let randPlay: OffensivePlay;
+                    if (down === 4) {
+                      randPlay =
+                        fgDist <= 50
+                          ? OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal') ?? OFFENSIVE_PLAYBOOK[0]
+                          : OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt') ?? OFFENSIVE_PLAYBOOK[0];
+                    } else {
+                      const allEligible = OFFENSIVE_PLAYBOOK.filter((p) => p.category !== 'SPECIAL_TEAMS' && !p.isMoviePlay);
+                      randPlay = allEligible[Math.floor(Math.random() * allEligible.length)] ?? OFFENSIVE_PLAYBOOK[0];
+                    }
+                    setSelectedOffPlay(randPlay);
+                    setupFormation(randPlay, selectedDefPlay, ballOn);
+                    setPhaseSynced('PRE_SNAP');
+                    scheduleTimer(() => {
+                      if (phaseRef.current === 'PRE_SNAP') {
+                        snapBall();
+                      }
+                    }, 500);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-semibold whitespace-nowrap transition-colors"
+                  title="Automatically pick a random play and snap it instantly (4th down automatically selects Field Goal if in range or Punt)"
+                >
+                  <Shuffle className="w-3 h-3" />
+                  Auto Play (Instant)
+                </button>
+              )}
               {(phase === 'PLAY_CALL' || (phase === 'PRE_SNAP' && controlMode === 'PLAYER')) && (
                 <button
                   onClick={toggleFlipPlay}
@@ -5115,8 +5303,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               )}
 
               {userOnOffense ? (
-                <div className="flex items-center gap-0.5 bg-[#0B0F17] p-0.5 rounded-lg border border-white/10 text-[11px]">
-                  {(['ALL', 'RUN', 'SHORT_PASS', 'DEEP_PASS', 'SPECIAL_TEAMS'] as const).map((cat) => (
+                <div className="flex items-center gap-0.5 bg-[#0B0F17] p-0.5 rounded-lg border border-white/10 text-[11px] overflow-x-auto">
+                  {(['ALL', 'RUN', 'SHORT_PASS', 'MEDIUM_PASS', 'DEEP_PASS', 'SPECIAL_TEAMS', 'MOVIE'] as const).map((cat) => (
                     <button
                       key={cat}
                       onClick={() => setPlayCatFilter(cat)}
@@ -5129,10 +5317,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                         : cat === 'RUN'
                           ? 'Run'
                           : cat === 'SHORT_PASS'
-                            ? 'Quick Pass'
-                            : cat === 'DEEP_PASS'
-                              ? 'Deep'
-                              : 'Special'}
+                            ? 'Short Pass'
+                            : cat === 'MEDIUM_PASS'
+                              ? 'Medium Pass'
+                              : cat === 'DEEP_PASS'
+                                ? 'Deep Pass'
+                                : cat === 'SPECIAL_TEAMS'
+                                  ? 'Special'
+                                  : 'Movie Plays'}
                     </button>
                   ))}
                 </div>
@@ -5179,7 +5371,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                     canSelectPlay
                       ? isSelected && phase === 'PRE_SNAP'
                         ? 'bg-[#1A2538] border-amber-400 ring-1 ring-amber-400/40'
-                        : 'bg-[#0B0F17] border-white/10 hover:border-amber-400/70 hover:bg-[#162030]'
+                        : play.isMoviePlay
+                          ? 'bg-[#121728] border-amber-500/35 hover:border-amber-400 hover:bg-[#192038]'
+                          : 'bg-[#0B0F17] border-white/10 hover:border-amber-400/70 hover:bg-[#162030]'
                       : 'bg-[#0B0F17]/60 border-white/5 opacity-60 cursor-not-allowed'
                   }`}
                 >
@@ -5187,22 +5381,30 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                     <span className="font-semibold text-[11px] text-white truncate">{play.name}</span>
                     <span
                       className={`text-[10px] font-mono-tabular shrink-0 ${
-                        play.category === 'RUN' && play.qbKeeper ? 'text-sky-400' : 'text-amber-400'
+                        play.isMoviePlay
+                          ? 'text-amber-300'
+                          : play.category === 'RUN' && play.qbKeeper
+                            ? 'text-sky-400'
+                            : 'text-amber-400'
                       }`}
                     >
-                      {play.category === 'RUN'
-                        ? play.qbKeeper
-                          ? 'QB RUN'
-                          : 'RB RUN'
-                        : play.category === 'SHORT_PASS'
-                          ? 'PASS'
-                          : play.category === 'DEEP_PASS'
-                            ? 'DEEP'
-                            : 'ST'}
+                      {play.isMoviePlay
+                        ? 'MOVIE'
+                        : play.category === 'RUN'
+                          ? play.qbKeeper
+                            ? 'QB RUN'
+                            : 'RB RUN'
+                          : play.category === 'SHORT_PASS'
+                            ? 'SHORT'
+                            : play.category === 'MEDIUM_PASS'
+                              ? 'MEDIUM'
+                              : play.category === 'DEEP_PASS'
+                                ? 'DEEP'
+                                : 'ST'}
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-400 truncate">
-                    {play.formation}{playFlipped ? ' · Flip' : ''}
+                    {play.movieTitle ? play.movieTitle : play.formation}{playFlipped ? ' · Flip' : ''}
                   </div>
                   {/* Compact SVG Route Diagram (mirrors live when Flip L↔R is active) */}
                   <svg viewBox="0 0 80 30" className="w-full h-6 mt-1 bg-[#14532D]/50 rounded border border-white/5">

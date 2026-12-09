@@ -29,6 +29,8 @@ interface LeaguePlayoffsViewProps {
   champions: ChampionRecord[];
   proBowlBySeason: ProBowlSeasonRecord[];
   seasonAwards: SeasonAwardsRecord[];
+  superBowlVenue?: string;
+  superBowlCity?: string;
   initialTab?: LeagueTab;
   pausedGame?: SavedLiveGameState | null;
   onPlayGame: (game: ScheduledGame) => void;
@@ -52,6 +54,8 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
   champions,
   proBowlBySeason,
   seasonAwards,
+  superBowlVenue = 'SoFi Stadium',
+  superBowlCity = 'Inglewood, CA',
   initialTab,
   pausedGame,
   onPlayGame,
@@ -191,7 +195,9 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
             </div>
             <div className="lg:col-span-8 p-6 flex flex-col justify-between gap-4">
               <div>
-                <div className="text-xs text-amber-400 font-semibold">NFL POSTSEASON &amp; SUPER BOWL LXI</div>
+                <div className="text-xs text-amber-400 font-semibold">
+                  NFL POSTSEASON &amp; SUPER BOWL LXI · HOSTED AT {superBowlVenue} ({superBowlCity})
+                </div>
                 <h2 className="font-display font-extrabold text-3xl text-white mt-1">
                   {superBowl
                     ? `${teamMap.get(superBowl.awayTeamId)?.city} ${teamMap.get(superBowl.awayTeamId)?.name} vs ${teamMap.get(superBowl.homeTeamId)?.city} ${teamMap.get(superBowl.homeTeamId)?.name}`

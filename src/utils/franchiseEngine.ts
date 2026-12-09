@@ -763,7 +763,11 @@ export function simulateCpuGame(
     } else if (roles.defIds.has(p.id)) {
       gTackles = Math.round(2 + Math.random() * 6);
       if (p.position === 'DL' || p.position === 'LB') {
-        if (Math.random() < 0.35) gSacks = 1;
+        const passRushBase = p.position === 'DL' ? 0.26 : 0.17;
+        const sackChance = Math.max(0.1, Math.min(0.52, passRushBase + (p.ovr - 80) * 0.018));
+        if (Math.random() < sackChance) {
+          gSacks = p.ovr >= 88 && Math.random() < 0.18 ? 2 : 1;
+        }
       }
       if (p.position === 'CB' || p.position === 'S') {
         if (Math.random() < 0.12) gDefInt = 1;
@@ -3220,5 +3224,181 @@ export function applySeasonAwardsRewards(params: {
 
   return { players: nextPlayers, teams: nextTeams };
 }
+
+export interface SuperBowlSiteOption {
+  id: string;
+  name: string;
+  city: string;
+  isClassic: boolean;
+  historyNote: string;
+  capacity: number;
+  roof: string;
+}
+
+export const CLASSIC_SUPER_BOWL_STADIUMS: SuperBowlSiteOption[] = [
+  {
+    id: 'c_georgia_dome',
+    name: 'Georgia Dome',
+    city: 'Atlanta, GA',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowls XXVIII, XXXIV & LI. Legendary downtown Atlanta domed arena.',
+    capacity: 71228,
+    roof: 'Fixed Dome',
+  },
+  {
+    id: 'c_kingdome',
+    name: 'The Kingdome',
+    city: 'Seattle, WA',
+    isClassic: true,
+    historyNote: 'Iconic Pacific Northwest multi-purpose dome with roaring Seattle 12th-man acoustics.',
+    capacity: 66400,
+    roof: 'Fixed Dome',
+  },
+  {
+    id: 'c_metrodome',
+    name: 'Hubert H. Humphrey Metrodome',
+    city: 'Minneapolis, MN',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowl XXVI and famous for thunderous indoor noise and white inflatable roof.',
+    capacity: 64103,
+    roof: 'Fixed Dome',
+  },
+  {
+    id: 'c_texas_stadium',
+    name: 'Texas Stadium',
+    city: 'Irving, TX',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowl XII with its iconic circular hole in the roof over the field.',
+    capacity: 65675,
+    roof: 'Retractable',
+  },
+  {
+    id: 'c_orange_bowl',
+    name: 'Miami Orange Bowl',
+    city: 'Miami, FL',
+    isClassic: true,
+    historyNote: 'Hosted 5 Super Bowls (II, III, V, X, XIII) including Namath’s historic Super Bowl III upset.',
+    capacity: 75392,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_rose_bowl',
+    name: 'Rose Bowl Stadium',
+    city: 'Pasadena, CA',
+    isClassic: true,
+    historyNote: 'Hosted 5 historic Super Bowls amidst the San Gabriel Mountains.',
+    capacity: 92542,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_jack_murphy',
+    name: 'Qualcomm / Jack Murphy Stadium',
+    city: 'San Diego, CA',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowls XXII, XXXII & XXXVII in sunny Southern California.',
+    capacity: 70561,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_pontiac_silverdome',
+    name: 'Pontiac Silverdome',
+    city: 'Pontiac, MI',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowl XVI (49ers vs Bengals) with a record 81,270 indoor crowd.',
+    capacity: 80311,
+    roof: 'Fixed Dome',
+  },
+  {
+    id: 'c_tulane_stadium',
+    name: 'Tulane Stadium',
+    city: 'New Orleans, LA',
+    isClassic: true,
+    historyNote: 'Hosted Super Bowls IV, VI & IX on historic college turf.',
+    capacity: 80965,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_candlestick',
+    name: 'Candlestick Park',
+    city: 'San Francisco, CA',
+    isClassic: true,
+    historyNote: 'Historic windswept Bay Area home of 49ers championship dynasties.',
+    capacity: 69732,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_three_rivers',
+    name: 'Three Rivers Stadium',
+    city: 'Pittsburgh, PA',
+    isClassic: true,
+    historyNote: 'Fortified steel city home of Steelers 70s championship football.',
+    capacity: 59000,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_veterans',
+    name: 'Veterans Stadium',
+    city: 'Philadelphia, PA',
+    isClassic: true,
+    historyNote: 'Tough, gritty Philadelphia home of Eagles NFC championship battles.',
+    capacity: 65352,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_mile_high',
+    name: 'Mile High Stadium',
+    city: 'Denver, CO',
+    isClassic: true,
+    historyNote: 'High altitude thunder bowl with legendary homefield advantage.',
+    capacity: 76273,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_foxboro',
+    name: 'Foxboro Stadium',
+    city: 'Foxborough, MA',
+    isClassic: true,
+    historyNote: 'Historic aluminum-bleacher New England home of early Patriots playoff lore.',
+    capacity: 60292,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_giants_stadium',
+    name: 'Giants Stadium',
+    city: 'East Rutherford, NJ',
+    isClassic: true,
+    historyNote: 'Meadowlands wind-swept venue for NFC East heavyweight clashes.',
+    capacity: 80242,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_astrodome',
+    name: 'The Astrodome',
+    city: 'Houston, TX',
+    isClassic: true,
+    historyNote: 'The original Eighth Wonder of the World domed stadium.',
+    capacity: 62439,
+    roof: 'Fixed Dome',
+  },
+  {
+    id: 'c_rfk',
+    name: 'RFK Stadium',
+    city: 'Washington, DC',
+    isClassic: true,
+    historyNote: 'Bouncing steel stands and legendary Washington burgundy and gold home field.',
+    capacity: 56454,
+    roof: 'Open-Air',
+  },
+  {
+    id: 'c_memorial',
+    name: 'Memorial Stadium',
+    city: 'Baltimore, MD',
+    isClassic: true,
+    historyNote: 'Classic Baltimore horseshoe stadium of Unitas and Ravens lore.',
+    capacity: 60238,
+    roof: 'Open-Air',
+  },
+];
+
 
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, CheckCircle2, Globe2, MapPin, Mic2, Shuffle, Sparkles, Tv } from 'lucide-react';
+import { Calendar, CheckCircle2, Globe2, MapPin, Mic2, Shuffle, Sparkles, Trophy, Tv } from 'lucide-react';
 import {
   HalftimeShowConfig,
   LeaguePhase,
@@ -7,6 +7,7 @@ import {
   Team,
 } from '../types/nfl';
 import {
+  CLASSIC_SUPER_BOWL_STADIUMS,
   HALFTIME_STAGE_THEMES,
   HALFTIME_STAR_POOL,
   LEAGUE_PHASE_META,
@@ -26,11 +27,14 @@ interface NflOperationsViewProps {
   draftYear: number;
   draftHostCity: string;
   draftHostVenue: string;
+  superBowlVenue: string;
+  superBowlCity: string;
   pendingExpansions: PendingExpansion[];
   halftimeShow: HalftimeShowConfig;
   halftimeHistory: HalftimeShowConfig[];
   onUpdateHalftimeShow: (config: HalftimeShowConfig) => void;
   onUpdateDraftHost: (city: string, venue: string) => void;
+  onUpdateSuperBowlSite: (venue: string, city: string) => void;
   onAddExpansionNow: (spec: PendingExpansion, takeControl: boolean) => void;
   onScheduleExpansion: (spec: PendingExpansion) => void;
   onActivateScheduledNow: (pendingId: string, takeControl: boolean) => void;
@@ -38,7 +42,7 @@ interface NflOperationsViewProps {
   onReturnToFranchise: () => void;
 }
 
-type OpsSubTab = 'HALFTIME' | 'EXPANSION' | 'CALENDAR';
+type OpsSubTab = 'HALFTIME' | 'SUPER_BOWL_SITE' | 'EXPANSION' | 'CALENDAR';
 
 const CALENDAR_MILESTONES: {
   phase: LeaguePhase;
@@ -99,11 +103,14 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   draftYear,
   draftHostCity,
   draftHostVenue,
+  superBowlVenue,
+  superBowlCity,
   pendingExpansions,
   halftimeShow,
   halftimeHistory,
   onUpdateHalftimeShow,
   onUpdateDraftHost,
+  onUpdateSuperBowlSite,
   onAddExpansionNow,
   onScheduleExpansion,
   onActivateScheduledNow,
@@ -143,7 +150,7 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
             NFL Operations Center
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Independent from single-club Franchise Mode: produce the Super Bowl Halftime Show with random stars, commission Expansion franchises, and oversee the 100-season calendar.
+            Independent from single-club Franchise Mode: produce the Super Bowl Halftime Show with random stars, choose the Super Bowl site, commission Expansion franchises, and oversee the 100-season calendar.
           </p>
         </div>
 
@@ -165,6 +172,15 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
         >
           <Mic2 className="w-3.5 h-3.5" />
           Super Bowl Halftime Show
+        </button>
+        <button
+          onClick={() => setSubTab('SUPER_BOWL_SITE')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            subTab === 'SUPER_BOWL_SITE' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Trophy className="w-3.5 h-3.5" />
+          Super Bowl Site Selector
         </button>
         <button
           onClick={() => setSubTab('EXPANSION')}
@@ -396,6 +412,94 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: SUPER BOWL SITE SELECTOR */}
+      {subTab === 'SUPER_BOWL_SITE' && (
+        <div className="space-y-6">
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+              <div>
+                <div className="text-xs text-amber-400 font-semibold">
+                  NFL COMMISSIONER OFFICE · SUPER BOWL HOST VENUE SELECTION
+                </div>
+                <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                  Current Host: {superBowlVenue} ({superBowlCity})
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Choose the Super Bowl site from legendary classic stadiums (Georgia Dome, The Kingdome, Metrodome, Orange Bowl, Rose Bowl, etc.) or all 32 modern NFL team stadiums.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="font-display font-bold text-lg text-white">Classic Super Bowl &amp; Historic Stadiums</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {CLASSIC_SUPER_BOWL_STADIUMS.map((st) => {
+                  const isSelected = superBowlVenue === st.name;
+                  return (
+                    <div
+                      key={st.id}
+                      onClick={() => {
+                        onUpdateSuperBowlSite(st.name, st.city);
+                        setOpsNotice(`Assigned Super Bowl host venue to the historic ${st.name} in ${st.city}!`);
+                      }}
+                      className={`rounded-xl p-4 border cursor-pointer transition-all space-y-2 ${
+                        isSelected
+                          ? 'bg-amber-500/15 border-amber-400'
+                          : 'bg-[#0B0F17] border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono-tabular font-bold text-amber-400">Classic Venue</span>
+                        <span className="text-[11px] text-slate-400">{st.capacity.toLocaleString()} cap</span>
+                      </div>
+                      <div className="font-display font-bold text-base text-white">{st.name}</div>
+                      <div className="text-xs text-slate-300">{st.city} · Roof: {st.roof}</div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">{st.historyNote}</p>
+                      {isSelected && (
+                        <div className="text-[11px] font-bold text-emerald-400 pt-1">✓ Active Super Bowl Host Site</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <h3 className="font-display font-bold text-lg text-white pt-4">All 32 Modern NFL Team Stadiums</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {teams.map((team) => {
+                  const venueName = team.stadium.name;
+                  const venueCity = `${team.city}, ${team.state ?? team.conference}`;
+                  const isSelected = superBowlVenue === venueName;
+                  return (
+                    <div
+                      key={team.id}
+                      onClick={() => {
+                        onUpdateSuperBowlSite(venueName, venueCity);
+                        setOpsNotice(`Assigned Super Bowl host venue to ${venueName} (${venueCity})!`);
+                      }}
+                      className={`rounded-xl p-4 border cursor-pointer transition-all space-y-2 ${
+                        isSelected
+                          ? 'bg-amber-500/15 border-amber-400'
+                          : 'bg-[#0B0F17] border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono-tabular text-sky-400 font-semibold">{team.city} {team.name}</span>
+                        <span className="text-[11px] text-slate-400">{team.stadium.capacity.toLocaleString()} cap</span>
+                      </div>
+                      <div className="font-display font-bold text-base text-white">{venueName}</div>
+                      <div className="text-xs text-slate-300">{venueCity} · Roof: {team.stadium.roof}</div>
+                      {isSelected && (
+                        <div className="text-[11px] font-bold text-emerald-400 pt-1">✓ Active Super Bowl Host Site</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

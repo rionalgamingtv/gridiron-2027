@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Award, Calendar, Mic2, Monitor, Palette, Play, RefreshCw, ShieldAlert, Shuffle, Trophy, Users } from 'lucide-react';
+import { Award, Calendar, Mic2, Monitor, Palette, Play, RefreshCw, Settings, ShieldAlert, Shuffle, Trophy, Users } from 'lucide-react';
 import { CombineDraftView } from './components/CombineDraftView';
 import { CreateTeamBuilder } from './components/CreateTeamBuilder';
 import { FreeAgencyView } from './components/FreeAgencyView';
+import { GameIntroView } from './components/GameIntroView';
 import { GameStatsView } from './components/GameStatsView';
 import { HallOfFameView } from './components/HallOfFameView';
 import { LeaguePlayoffsView } from './components/LeaguePlayoffsView';
@@ -84,7 +85,7 @@ import {
   simulateCpuGame,
 } from './utils/franchiseEngine';
 
-type AppMode = 'FRANCHISE' | 'OPERATIONS';
+type AppMode = 'INTRO' | 'FRANCHISE' | 'OPERATIONS';
 type FranchiseTab =
   | 'GAMEDAY'
   | 'PRACTICE'
@@ -124,6 +125,8 @@ interface FranchiseSaveState {
   draftYear: number;
   draftHostCity: string;
   draftHostVenue: string;
+  superBowlVenue: string;
+  superBowlCity: string;
   draftPicks: DraftPick[];
   prospects: DraftProspect[];
   scoutingPoints: number;
@@ -185,6 +188,8 @@ function createFreshFranchise(selectedTeamId = 'kc'): FranchiseSaveState {
     draftYear,
     draftHostCity: host.city,
     draftHostVenue: host.venue,
+    superBowlVenue: 'SoFi Stadium',
+    superBowlCity: 'Inglewood, CA',
     draftPicks: ensureDraftPicks(teams, [], draftYear),
     prospects: generateDraftClass(draftYear, Math.max(260, teams.length * 7 + 36)),
     scoutingPoints: 15,
@@ -227,6 +232,8 @@ export default function App() {
             draftYear: dYear,
             draftHostCity: parsed.draftHostCity ?? fallbackHost.city,
             draftHostVenue: parsed.draftHostVenue ?? fallbackHost.venue,
+            superBowlVenue: parsed.superBowlVenue ?? 'SoFi Stadium',
+            superBowlCity: parsed.superBowlCity ?? 'Inglewood, CA',
             draftPicks: ensureDraftPicks(parsed.teams, parsed.draftPicks ?? [], dYear),
             prospects:
               parsed.prospects &&
@@ -262,7 +269,7 @@ export default function App() {
   const pausedGameRef = useRef<SavedLiveGameState | null>(pausedGame);
   pausedGameRef.current = pausedGame;
 
-  const [appMode, setAppMode] = useState<AppMode>('FRANCHISE');
+  const [appMode, setAppMode] = useState<AppMode>('INTRO');
   const [activeTab, setActiveTab] = useState<FranchiseTab>('GAMEDAY');
   const [standingsTabHint, setStandingsTabHint] = useState<
     'PLAYOFFS' | 'AWARDS' | 'PRO_BOWL'
@@ -274,7 +281,27 @@ export default function App() {
   const [showTeamPicker, setShowTeamPicker] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
   const [showWin11Installer, setShowWin11Installer] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const pwa = usePWAInstall();
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  const setFullscreenMode = (full: boolean) => {
+    if (full) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  };
 
   const clearPausedGame = useCallback(() => {
     pausedGameRef.current = null;
@@ -2556,8 +2583,21 @@ export default function App() {
             GRIDIRON FRANCHISE 27
           </button>
 
-          {/* Zone 2: Primary Functional Modes (Franchise Mode vs NFL Operations) */}
+          {/* Zone 2: Primary Functional Modes (Game Intro vs Franchise Mode vs NFL Operations) */}
           <nav className="flex items-center gap-6 text-sm font-semibold">
+            <button
+              onClick={() => {
+                setActiveGameId(null);
+                setAppMode('INTRO');
+              }}
+              className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                appMode === 'INTRO' && !activeGameId
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              Game Intro
+            </button>
             <button
               onClick={() => {
                 setActiveGameId(null);
@@ -2617,6 +2657,13 @@ export default function App() {
                 Win 11 Installer
               </button>
             )}
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-white/15 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5 text-amber-400" />
+              Settings
+            </button>
             <button
               onClick={() => setShowTeamPicker(true)}
               className="px-3.5 py-1.5 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-white/15 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors"
@@ -2713,6 +2760,21 @@ export default function App() {
             }
             onExitGame={() => setActiveGameId(null)}
           />
+        ) : appMode === 'INTRO' ? (
+          <GameIntroView
+            userTeam={userTeam}
+            seasonYear={state.seasonYear}
+            franchiseSeasonNumber={state.franchiseSeasonNumber}
+            onEnterFranchise={() => setAppMode('FRANCHISE')}
+            onOpenTeamPicker={() => setShowTeamPicker(true)}
+            onOpenOperations={() => setAppMode('OPERATIONS')}
+            onStartNewFranchise={() => {
+              if (window.confirm('Start a brand new 100-season franchise dynasty? Current progress will be reset.')) {
+                setState(createFreshFranchise('kc'));
+                setAppMode('FRANCHISE');
+              }
+            }}
+          />
         ) : appMode === 'OPERATIONS' ? (
           <NflOperationsView
             teams={state.teams}
@@ -2723,12 +2785,17 @@ export default function App() {
             draftYear={state.draftYear}
             draftHostCity={state.draftHostCity}
             draftHostVenue={state.draftHostVenue}
+            superBowlVenue={state.superBowlVenue}
+            superBowlCity={state.superBowlCity}
             pendingExpansions={state.pendingExpansions}
             halftimeShow={state.halftimeShow}
             halftimeHistory={state.halftimeHistory}
             onUpdateHalftimeShow={(cfg) => setState((prev) => ({ ...prev, halftimeShow: cfg }))}
             onUpdateDraftHost={(city, venue) =>
               setState((prev) => ({ ...prev, draftHostCity: city, draftHostVenue: venue }))
+            }
+            onUpdateSuperBowlSite={(venue, city) =>
+              setState((prev) => ({ ...prev, superBowlVenue: venue, superBowlCity: city }))
             }
             onAddExpansionNow={handleAddExpansionNow}
             onScheduleExpansion={handleScheduleExpansion}
@@ -3470,6 +3537,8 @@ export default function App() {
                 champions={state.champions}
                 proBowlBySeason={state.proBowlBySeason}
                 seasonAwards={state.seasonAwards}
+                superBowlVenue={state.superBowlVenue}
+                superBowlCity={state.superBowlCity}
                 initialTab={standingsTabHint}
                 pausedGame={pausedGame}
                 onPlayGame={(g) => setActiveGameId(g.id, false)}
@@ -3652,6 +3721,81 @@ export default function App() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GAME SETTINGS MODAL (WINDOW MODE / FULL SCREEN & DIFFICULTY) */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="max-w-md w-full rounded-xl bg-[#131A26] border border-white/15 p-6 space-y-6">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h2 className="font-display font-bold text-xl text-white">Game Settings</h2>
+              <button
+                onClick={() => setShowSettingsModal(false)}
+                className="text-slate-400 hover:text-white text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Display Mode */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Display Mode</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setFullscreenMode(false)}
+                    className={`py-2.5 px-3 rounded-lg border text-xs font-bold transition-colors flex items-center justify-center gap-2 ${
+                      !isFullscreen
+                        ? 'bg-amber-500 border-amber-400 text-slate-950'
+                        : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Window Mode
+                  </button>
+                  <button
+                    onClick={() => setFullscreenMode(true)}
+                    className={`py-2.5 px-3 rounded-lg border text-xs font-bold transition-colors flex items-center justify-center gap-2 ${
+                      isFullscreen
+                        ? 'bg-amber-500 border-amber-400 text-slate-950'
+                        : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Full Screen Mode
+                  </button>
+                </div>
+              </div>
+
+              {/* Gameplay Difficulty */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Gameplay Difficulty</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['ROOKIE', 'PRO', 'ALL_PRO', 'ALL_MADDEN'] as Difficulty[]).map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => setState((p) => ({ ...p, difficulty: d }))}
+                      className={`py-2 px-3 rounded-lg border text-xs font-bold transition-colors ${
+                        state.difficulty === d
+                          ? 'bg-amber-500 border-amber-400 text-slate-950'
+                          : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {d === 'ALL_MADDEN' ? 'All-Madden' : d === 'ALL_PRO' ? 'All-Pro' : d === 'PRO' ? 'Pro' : 'Rookie'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-white/10 pt-4 flex justify-end">
+              <button
+                onClick={() => setShowSettingsModal(false)}
+                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+              >
+                Save &amp; Close
+              </button>
             </div>
           </div>
         </div>
