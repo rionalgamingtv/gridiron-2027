@@ -15,8 +15,49 @@ export type Position =
   | 'K'
   | 'P';
 
+export type LeagueMode = 'NFL' | 'NCAA';
+
 export type Conference = 'AFC' | 'NFC';
 export type Division = 'East' | 'North' | 'South' | 'West';
+
+export type NcaaConferenceId =
+  | 'SEC'
+  | 'BIG_TEN'
+  | 'ACC'
+  | 'BIG_12'
+  | 'AAC'
+  | 'MWC'
+  | 'SUN_BELT'
+  | 'MAC'
+  | 'CUSA'
+  | 'PAC_12'
+  | 'IND';
+
+export type CollegeClassYear = 'FR' | 'SO' | 'JR' | 'SR';
+
+export interface NilDealRecord {
+  id: string;
+  playerId: string;
+  sponsorName: string;
+  tier: 'LOCAL' | 'REGIONAL' | 'NATIONAL' | 'COLLECTIVE';
+  annualValueM: number;
+  yearsRemaining: number;
+  moraleBoost: number;
+  retentionLock: boolean;
+  signedWeek: number;
+}
+
+export interface NcaaPollEntry {
+  rank: number;
+  prevRank: number | null;
+  teamId: string;
+  points: number;
+  recordLabel: string;
+  confRecordLabel: string;
+  sosRank: number;
+  firstPlaceVotes: number;
+  isConfChampProj?: boolean;
+}
 
 export type SuspensionReason =
   | 'PED / Drug Policy Violation'
@@ -102,6 +143,15 @@ export interface Player {
   totalInjuries?: number;
   rookieSeasonYear?: number;
   awardsWon?: { seasonYear: number; award: SeasonAwardCategory }[];
+  // NCAA College Football extensions
+  classYear?: CollegeClassYear;
+  redshirted?: boolean;
+  eligibilityRemaining?: number; // 1..4
+  nilValueM?: number;
+  nilBrandPartner?: string;
+  nilContractYears?: number;
+  nilRetentionLocked?: boolean;
+  transferPortalStatus?: 'ROSTERED' | 'IN_PORTAL' | 'COMMITTED';
   stats: PlayerSeasonStats;
   careerStats?: CareerStatTotals;
 }
@@ -187,6 +237,16 @@ export interface Team {
   relocatedFrom?: string;
   isExpansion?: boolean;
   joinedSeasonYear?: number;
+  // NCAA College Football program metadata
+  ncaaConference?: NcaaConferenceId;
+  schoolMascot?: string;
+  prestige?: number; // 1..99
+  apRank?: number | null;
+  cfpRank?: number | null;
+  confWins?: number;
+  confLosses?: number;
+  nilCollectivesBudgetM?: number;
+  nilSpentM?: number;
 }
 
 export interface BillionaireBuyer {
@@ -273,6 +333,17 @@ export interface ScheduledGame {
   isPlayoff?: boolean;
   isPreseason?: boolean;
   roundName?: string;
+  // NCAA scheduling / bowls / championship metadata
+  isConferenceGame?: boolean;
+  lockedConferenceGame?: boolean;
+  isConferenceChampionship?: boolean;
+  ncaaConference?: NcaaConferenceId;
+  isBowlGame?: boolean;
+  isCfpPlayoff?: boolean;
+  bowlName?: string;
+  bowlVenue?: string;
+  bowlSponsor?: string;
+  neutralSite?: boolean;
   boxScore?: Record<string, LiveGameBoxEntry>;
   mvpName?: string;
   mvpLine?: string;
@@ -340,7 +411,14 @@ export type SeasonAwardCategory =
   | 'ROY'
   | 'OROY'
   | 'DROY'
-  | 'CPOY';
+  | 'CPOY'
+  | 'HEISMAN'
+  | 'MAXWELL'
+  | 'DAVEY_OBRIEN'
+  | 'DOAK_WALKER'
+  | 'BILETNIKOFF'
+  | 'BRONKO_NAGURSKI'
+  | 'FRESHMAN_OF_YEAR';
 
 export interface SeasonAwardRecipient {
   award: SeasonAwardCategory;

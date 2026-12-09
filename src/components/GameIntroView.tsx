@@ -1,10 +1,13 @@
 import React from 'react';
-import { Award, ChevronRight, Globe2, Play, RefreshCw, Shield, Sparkles, Trophy, Users } from 'lucide-react';
-import { Team } from '../types/nfl';
-import { TROPHY_IMAGE_URL } from '../data/nfl2026Teams';
+import { ChevronRight, Globe2, GraduationCap, Play, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { NCAA_CONFERENCES } from '../data/ncaa2026Teams';
+import { LeagueMode, Team } from '../types/nfl';
 
 interface GameIntroViewProps {
+  leagueMode: LeagueMode;
+  onToggleLeagueMode: (mode: LeagueMode) => void;
   userTeam: Team;
+  totalTeamsCount: number;
   seasonYear: number;
   franchiseSeasonNumber: number;
   onEnterFranchise: () => void;
@@ -14,7 +17,10 @@ interface GameIntroViewProps {
 }
 
 export const GameIntroView: React.FC<GameIntroViewProps> = ({
+  leagueMode,
+  onToggleLeagueMode,
   userTeam,
+  totalTeamsCount,
   seasonYear,
   franchiseSeasonNumber,
   onEnterFranchise,
@@ -22,9 +28,12 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
   onOpenOperations,
   onStartNewFranchise,
 }) => {
+  const isNcaa = leagueMode === 'NCAA';
+  const ncaaConf = userTeam.ncaaConference ? NCAA_CONFERENCES[userTeam.ncaaConference] : null;
+
   return (
     <div className="min-h-[85vh] flex items-center justify-center p-4 sm:p-6">
-      <div className="max-w-4xl w-full rounded-2xl bg-gradient-to-b from-[#131A26] to-[#0B0F17] border border-amber-500/35 shadow-2xl p-6 sm:p-10 space-y-8 relative overflow-hidden">
+      <div className="max-w-4xl w-full rounded-2xl bg-gradient-to-b from-[#131A26] to-[#0B0F17] border border-amber-500/35 shadow-2xl p-6 sm:p-10 space-y-6 relative overflow-hidden">
         {/* Background glow effects */}
         <div className="absolute -top-24 -right-24 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-sky-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -33,17 +42,57 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
         <div className="text-center space-y-3 relative z-10">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs font-bold tracking-wide uppercase">
             <Sparkles className="w-3.5 h-3.5" />
-            Official 2026–2027 Simulation Season
+            {isNcaa
+              ? `2026–2027 NCAA FBS Dynasty Mode · ${totalTeamsCount} Programs`
+              : `Official 2026–2027 NFL Simulation Season · ${totalTeamsCount} Franchises`}
           </div>
           <h1 className="font-display font-black text-4xl sm:text-6xl text-white tracking-tight">
             GRIDIRON <span className="text-amber-400">2027</span>
           </h1>
           <p className="text-sm sm:text-base text-slate-400 max-w-2xl mx-auto">
-            The ultimate NFL franchise simulator. Lead your franchise through 100 seasons of draft classes, front office management, live gameplay, billionaire owner sales, and Super Bowl glory.
+            {isNcaa
+              ? 'Full NCAA FBS College Football Dynasty with all 134 schools, AP Top 25 & CFP rankings, locked conference games with randomized OOC schedules, conference championships, 40+ bowl games, NIL collective deals, Heisman honors, and live visual gameplay under NCAA rules.'
+              : 'The ultimate NFL franchise simulator. Lead your franchise through 100 seasons of draft classes, front office management, live gameplay, billionaire owner sales, and Super Bowl glory.'}
           </p>
         </div>
 
-        {/* Hero Banner / Active Franchise Preview */}
+        {/* College Football vs NFL Selector Checkbox */}
+        <label
+          className={`flex items-start sm:items-center justify-between gap-4 p-4 rounded-xl border transition-colors cursor-pointer relative z-10 ${
+            isNcaa
+              ? 'bg-emerald-500/12 border-emerald-400/60 hover:bg-emerald-500/15'
+              : 'bg-[#0E141E] border-white/15 hover:border-amber-400/50'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-3.5">
+            <input
+              type="checkbox"
+              checked={isNcaa}
+              onChange={(e) => onToggleLeagueMode(e.target.checked ? 'NCAA' : 'NFL')}
+              className="mt-1 sm:mt-0 w-5 h-5 rounded accent-amber-500 cursor-pointer shrink-0"
+            />
+            <div>
+              <div className="flex items-center gap-2 font-display font-extrabold text-base text-white">
+                <GraduationCap className={`w-4 h-4 ${isNcaa ? 'text-emerald-400' : 'text-amber-400'}`} />
+                Play College Football (NCAA FBS) Instead of the NFL
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                Includes all {isNcaa ? totalTeamsCount : 134} FBS schools, AP Top 25 rankings, locked conference schedules, Conference Championships, 12-team CFP + Bowl Games, NIL deals, Heisman &amp; NCAA awards, and NCAA overtime &amp; field rules.
+              </div>
+            </div>
+          </div>
+          <span
+            className={`text-xs font-mono-tabular font-bold px-2.5 py-1 rounded border shrink-0 whitespace-nowrap ${
+              isNcaa
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                : 'bg-[#131A26] text-amber-300 border-white/15'
+            }`}
+          >
+            {isNcaa ? 'NCAA ACTIVE' : 'NFL ACTIVE'}
+          </span>
+        </label>
+
+        {/* Hero Banner / Active Program Preview */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center rounded-xl bg-[#0E141E] border border-white/10 p-6 relative z-10">
           <div className="md:col-span-5 flex flex-col items-center justify-center text-center p-4 bg-[#0B0F17] rounded-xl border border-white/10 space-y-3">
             <div
@@ -53,8 +102,13 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
               {userTeam.abbr}
             </div>
             <div>
-              <div className="text-xs text-slate-400">Current Franchise</div>
+              <div className="text-xs text-slate-400">
+                {isNcaa
+                  ? `${ncaaConf?.shortName ?? 'FBS'} · Prestige ${userTeam.prestige ?? 80}`
+                  : 'Current Franchise'}
+              </div>
               <div className="font-display font-extrabold text-xl text-white">
+                {userTeam.apRank && userTeam.apRank <= 25 ? `#${userTeam.apRank} ` : ''}
                 {userTeam.city} {userTeam.name}
               </div>
               <div className="text-xs text-amber-400 mt-0.5">
@@ -85,7 +139,7 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
                 className="flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-extrabold text-base shadow-lg transition-all"
               >
                 <Play className="w-5 h-5 fill-current" />
-                Enter Franchise Mode
+                {isNcaa ? 'Enter College Dynasty' : 'Enter Franchise Mode'}
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -102,8 +156,14 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <div className="font-display font-bold text-sm text-white">Switch / Choose Team</div>
-              <div className="text-xs text-slate-400">Select any of the 32 NFL franchises</div>
+              <div className="font-display font-bold text-sm text-white">
+                {isNcaa ? 'Select College School' : 'Switch / Choose Team'}
+              </div>
+              <div className="text-xs text-slate-400">
+                {isNcaa
+                  ? `Browse all ${totalTeamsCount} NCAA FBS programs by conference`
+                  : `Select any of the ${totalTeamsCount} NFL franchises`}
+              </div>
             </div>
           </button>
 
@@ -115,8 +175,14 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
               <Globe2 className="w-5 h-5" />
             </div>
             <div>
-              <div className="font-display font-bold text-sm text-white">NFL Operations Center</div>
-              <div className="text-xs text-slate-400">Halftime shows, Super Bowl sites &amp; expansion</div>
+              <div className="font-display font-bold text-sm text-white">
+                {isNcaa ? 'CFP & League Operations' : 'NFL Operations Center'}
+              </div>
+              <div className="text-xs text-slate-400">
+                {isNcaa
+                  ? 'Championship venues, realignment & halftime shows'
+                  : 'Halftime shows, Super Bowl sites & expansion'}
+              </div>
             </div>
           </button>
 
@@ -128,7 +194,9 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
               <RefreshCw className="w-5 h-5" />
             </div>
             <div>
-              <div className="font-display font-bold text-sm text-white">New Franchise Reset</div>
+              <div className="font-display font-bold text-sm text-white">
+                {isNcaa ? 'New Dynasty Reset' : 'New Franchise Reset'}
+              </div>
               <div className="text-xs text-slate-400">Start a brand new 100-season dynasty</div>
             </div>
           </button>
