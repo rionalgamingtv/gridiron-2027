@@ -2298,6 +2298,7 @@ export default function App() {
     stadiumStyle: StadiumStyle;
   }) => {
     setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
       const oldTeam = prev.teams.find((tm) => tm.id === prev.userTeamId)!;
       const netFundsDelta = params.city.stadiumSubsidy - params.city.relocationFee;
       return {
@@ -2343,9 +2344,11 @@ export default function App() {
 
   // Sell Franchise to Billionaire & Post-Sale 3-Option Handlers
   const handleSellFranchise = (buyer: BillionaireBuyer, salePriceB: number) => {
+    if (state.leagueMode === 'NCAA') return;
     clearPausedGame();
     setActiveGameId(null);
     setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
       const soldTeam = prev.teams.find((t) => t.id === prev.userTeamId);
       if (!soldTeam) return prev;
       const fullName = `${soldTeam.city} ${soldTeam.name}`;
@@ -2829,6 +2832,7 @@ export default function App() {
   // Expansion Team Handlers
   const handleAddExpansionNow = (spec: PendingExpansion, takeControl: boolean) => {
     setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
       const { team, roster } = buildExpansionTeamAndRoster(spec, prev.seasonYear);
       const nextTeams = [...prev.teams, team];
       const nextPlayers = [...prev.players, ...roster];
@@ -2864,37 +2868,47 @@ export default function App() {
   };
 
   const handleScheduleExpansion = (spec: PendingExpansion) => {
-    setState((prev) => ({
-      ...prev,
-      pendingExpansions: [...prev.pendingExpansions, spec],
-      news: ([
-        {
-          id: `news_exp_sched_${Date.now()}`,
-          week: prev.currentWeek,
-          category: 'EXPANSION',
-          headline: `NFL Approves Expansion: ${spec.city} ${spec.teamName} Set for ${spec.entrySeasonYear}`,
-          detail: `Will officially join ${spec.conference} ${spec.division} on Opening Day of the ${spec.entrySeasonYear}–${spec.entrySeasonYear + 1} season.`,
-        } satisfies NewsItem,
-        ...prev.news,
-      ] as NewsItem[]).slice(0, 60),
-    }));
+    setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
+      return {
+        ...prev,
+        pendingExpansions: [...prev.pendingExpansions, spec],
+        news: ([
+          {
+            id: `news_exp_sched_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'EXPANSION',
+            headline: `NFL Approves Expansion: ${spec.city} ${spec.teamName} Set for ${spec.entrySeasonYear}`,
+            detail: `Will officially join ${spec.conference} ${spec.division} on Opening Day of the ${spec.entrySeasonYear}–${spec.entrySeasonYear + 1} season.`,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
   };
 
   const handleActivateScheduledNow = (pendingId: string, takeControl: boolean) => {
+    if (state.leagueMode === 'NCAA') return;
     const found = state.pendingExpansions.find((p) => p.id === pendingId);
     if (!found) return;
-    setState((prev) => ({
-      ...prev,
-      pendingExpansions: prev.pendingExpansions.filter((p) => p.id !== pendingId),
-    }));
+    setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
+      return {
+        ...prev,
+        pendingExpansions: prev.pendingExpansions.filter((p) => p.id !== pendingId),
+      };
+    });
     handleAddExpansionNow(found, takeControl);
   };
 
   const handleCancelScheduled = (pendingId: string) => {
-    setState((prev) => ({
-      ...prev,
-      pendingExpansions: prev.pendingExpansions.filter((p) => p.id !== pendingId),
-    }));
+    setState((prev) => {
+      if (prev.leagueMode === 'NCAA') return prev;
+      return {
+        ...prev,
+        pendingExpansions: prev.pendingExpansions.filter((p) => p.id !== pendingId),
+      };
+    });
   };
 
   // Trade Handler
@@ -3561,6 +3575,8 @@ export default function App() {
           />
         ) : appMode === 'OPERATIONS' ? (
           <NflOperationsView
+            key={`ops_${state.leagueMode}`}
+            leagueMode={state.leagueMode}
             teams={state.teams}
             seasonYear={state.seasonYear}
             franchiseSeasonNumber={state.franchiseSeasonNumber}
@@ -3574,12 +3590,16 @@ export default function App() {
             pendingExpansions={state.pendingExpansions}
             halftimeShow={state.halftimeShow}
             halftimeHistory={state.halftimeHistory}
-            onUpdateHalftimeShow={(cfg) => setState((prev) => ({ ...prev, halftimeShow: cfg }))}
+            onUpdateHalftimeShow={(cfg) =>
+              setState((prev) => (prev.leagueMode === 'NCAA' ? prev : { ...prev, halftimeShow: cfg }))
+            }
             onUpdateDraftHost={(city, venue) =>
               setState((prev) => ({ ...prev, draftHostCity: city, draftHostVenue: venue }))
             }
             onUpdateSuperBowlSite={(venue, city) =>
-              setState((prev) => ({ ...prev, superBowlVenue: venue, superBowlCity: city }))
+              setState((prev) =>
+                prev.leagueMode === 'NCAA' ? prev : { ...prev, superBowlVenue: venue, superBowlCity: city }
+              )
             }
             onAddExpansionNow={handleAddExpansionNow}
             onScheduleExpansion={handleScheduleExpansion}
@@ -4395,6 +4415,8 @@ export default function App() {
 
             {activeTab === 'OWNER' && (
               <OwnerModeView
+                key={`owner_${state.leagueMode}_${userTeam.id}`}
+                leagueMode={state.leagueMode}
                 team={userTeam}
                 players={state.players}
                 championshipsWon={state.champions.filter((c) => c.winnerTeamId === userTeam.id).length}
@@ -4705,7 +4727,7 @@ export default function App() {
       />
 
       {/* CREATE-A-TEAM MODAL (FROM TEAM PICKER) */}
-      {showCreateTeamModal && (
+      {showCreateTeamModal && !isNcaa && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="max-w-5xl w-full my-auto">
             <CreateTeamBuilder
@@ -4746,16 +4768,18 @@ export default function App() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => {
-                    setShowTeamPicker(false);
-                    setShowCreateTeamModal(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                  Create-A-Team
-                </button>
+                {!isNcaa && (
+                  <button
+                    onClick={() => {
+                      setShowTeamPicker(false);
+                      setShowCreateTeamModal(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    Create-A-Team
+                  </button>
+                )}
                 {!isNcaa && (
                   <button
                     onClick={() => {

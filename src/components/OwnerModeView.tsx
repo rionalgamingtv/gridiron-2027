@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Briefcase, Building2, CheckCircle2, DollarSign, Hammer, MapPin, Search, ShieldCheck, UserCheck, UserX } from 'lucide-react';
+import { Briefcase, Building2, CheckCircle2, DollarSign, Hammer, Lock, MapPin, Search, ShieldCheck, UserCheck, UserX } from 'lucide-react';
 import {
   AVAILABLE_COACHES,
   BILLIONAIRE_BUYERS,
@@ -11,6 +11,7 @@ import {
   BillionaireBuyer,
   Coach,
   CoachRole,
+  LeagueMode,
   OwnerCareerState,
   Player,
   RelocationCity,
@@ -20,6 +21,7 @@ import {
 import { COACH_ROLE_META, calculateFranchiseValuationB, getCoachByRole } from '../utils/franchiseEngine';
 
 interface OwnerModeViewProps {
+  leagueMode?: LeagueMode;
   team: Team;
   players: Player[];
   championshipsWon: number;
@@ -57,6 +59,7 @@ const isCollegeBackground = (c: Coach) =>
   c.background === 'College HC' || c.background === 'College Coordinator';
 
 export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
+  leagueMode = 'NFL',
   team,
   players,
   championshipsWon,
@@ -69,6 +72,7 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
   onRelocateTeam,
   onSellFranchise,
 }) => {
+  const isNcaa = leagueMode === 'NCAA';
   const [tab, setTab] = useState<OwnerTab>('COACHES');
   const [hireRoleFilter, setHireRoleFilter] = useState<CoachRole>('GM');
   const [sourceFilter, setSourceFilter] = useState<CandidateSourceFilter>('ALL');
@@ -170,25 +174,31 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
       <div className="rounded-xl bg-[#111722] border border-white/10 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-[11px] font-mono-tabular uppercase tracking-widest text-amber-400 font-semibold">
-            {team.ownerName ?? 'Team Ownership'} · {team.ownershipSharePct ?? 100}% EQUITY STAKE
+            {isNcaa
+              ? `${team.city} ATHLETIC DEPARTMENT · NCAA FBS PROGRAM`
+              : `${team.ownerName ?? 'Team Ownership'} · ${team.ownershipSharePct ?? 100}% EQUITY STAKE`}
           </div>
           <h1 className="font-display font-extrabold text-3xl text-white tracking-tight mt-0.5">
-            Owner Front Office: {team.city} {team.name}
+            {isNcaa
+              ? `Athletic Dept Hub: ${team.city} ${team.name}`
+              : `Owner Front Office: ${team.city} ${team.name}`}
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Hire &amp; fire coaches, commission stadiums, relocate markets, or sell the franchise to vetted billionaire buyers.
+            {isNcaa
+              ? 'Hire & fire coaches, upgrade campus stadium facilities, and manage ticket pricing. Franchise Relocation and Sale are locked in NCAA College Football mode.'
+              : 'Hire & fire coaches, commission stadiums, relocate markets, or sell the franchise to vetted billionaire buyers.'}
           </p>
         </div>
 
         <div className="rounded-xl bg-[#0A0F17] border border-white/10 px-5 py-3 flex flex-wrap items-center gap-6">
           <div>
-            <div className="text-xs text-slate-400">Club Valuation</div>
+            <div className="text-xs text-slate-400">{isNcaa ? 'Program Valuation' : 'Club Valuation'}</div>
             <div className="font-display font-extrabold text-2xl text-amber-400 tabular-nums">
               ${franchiseValuationB.toFixed(2)}B
             </div>
           </div>
           <div>
-            <div className="text-xs text-slate-400">Owner Funds</div>
+            <div className="text-xs text-slate-400">{isNcaa ? 'Athletic Dept Funds' : 'Owner Funds'}</div>
             <div className="font-display font-extrabold text-2xl text-emerald-400 tabular-nums">
               ${team.ownerFunds.toFixed(0)}M
             </div>
@@ -212,20 +222,27 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#111722] border border-white/10 w-fit">
         {(
           [
-            ['COACHES', 'Front Office & Coaches'],
-            ['STADIUM', 'Stadium & New Build'],
-            ['RELOCATE', 'Relocate Franchise (16 Cities)'],
-            ['FINANCES', 'Pricing & Finances'],
-            ['SELL_FRANCHISE', 'Sell Franchise (Billionaires)'],
-          ] as [OwnerTab, string][]
-        ).map(([id, label]) => (
+            ['COACHES', 'Front Office & Coaches', false],
+            ['STADIUM', 'Stadium & New Build', false],
+            ['RELOCATE', isNcaa ? 'Relocate Team (Locked)' : 'Relocate Franchise (16 Cities)', isNcaa],
+            ['FINANCES', 'Pricing & Finances', false],
+            ['SELL_FRANCHISE', isNcaa ? 'Sell Franchise (Locked)' : 'Sell Franchise (Billionaires)', isNcaa],
+          ] as [OwnerTab, string, boolean][]
+        ).map(([id, label, isLocked]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              tab === id ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              tab === id
+                ? isLocked
+                  ? 'bg-slate-800 border border-amber-500/40 text-amber-300'
+                  : 'bg-amber-500 text-slate-950'
+                : isLocked
+                ? 'text-slate-500 hover:text-slate-300'
+                : 'text-slate-400 hover:text-white'
             }`}
           >
+            {isLocked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
             {label}
           </button>
         ))}
@@ -628,7 +645,40 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
       )}
 
       {/* TAB 3: RELOCATE FRANCHISE TO NON-NFL CITIES */}
-      {tab === 'RELOCATE' && (
+      {tab === 'RELOCATE' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              Relocate Franchise Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              You cannot relocate a college team. {team.city} {team.name} is an NCAA FBS collegiate program anchored to its university campus and conference footprint.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setTab('STADIUM')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              Upgrade Campus Stadium
+            </button>
+            <button
+              onClick={() => setTab('COACHES')}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              Back to Coaches &amp; Staff
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'RELOCATE' && !isNcaa && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
             <div>
@@ -876,7 +926,40 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
       )}
 
       {/* TAB 5: SELL FRANCHISE TO BILLIONAIRE BUYERS */}
-      {tab === 'SELL_FRANCHISE' && (
+      {tab === 'SELL_FRANCHISE' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              Sell Franchise Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              NCAA college football programs cannot be sold to private billionaire buyers or pro franchise ownership groups. Use Front Office &amp; Coaches, Stadium Upgrades, or Pricing &amp; Finances to run {team.city} {team.name}.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setTab('COACHES')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              Manage Coaching Staff
+            </button>
+            <button
+              onClick={() => setTab('FINANCES')}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              View Ticket Finances
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'SELL_FRANCHISE' && !isNcaa && (
         <div className="space-y-6">
           {/* Executive Boardroom Showcase */}
           <div className="relative rounded-xl bg-[#0D131D] border border-amber-500/30 overflow-hidden">

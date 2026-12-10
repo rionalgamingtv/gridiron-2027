@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Calendar, CheckCircle2, Globe2, MapPin, Mic2, Shuffle, Sparkles, Trophy, Tv } from 'lucide-react';
+import { Calendar, CheckCircle2, Globe2, Lock, MapPin, Mic2, Shuffle, Sparkles, Trophy, Tv } from 'lucide-react';
 import {
   HalftimeShowConfig,
+  LeagueMode,
   LeaguePhase,
   PendingExpansion,
   Team,
@@ -19,6 +20,7 @@ import {
 import { ExpansionHubView } from './ExpansionHubView';
 
 interface NflOperationsViewProps {
+  leagueMode?: LeagueMode;
   teams: Team[];
   seasonYear: number;
   franchiseSeasonNumber: number;
@@ -95,6 +97,7 @@ const CALENDAR_MILESTONES: {
 ];
 
 export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
+  leagueMode = 'NFL',
   teams,
   seasonYear,
   franchiseSeasonNumber,
@@ -117,10 +120,12 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   onCancelScheduled,
   onReturnToFranchise,
 }) => {
-  const [subTab, setSubTab] = useState<OpsSubTab>('HALFTIME');
+  const isNcaa = leagueMode === 'NCAA';
+  const [subTab, setSubTab] = useState<OpsSubTab>(() => (isNcaa ? 'CALENDAR' : 'HALFTIME'));
   const [opsNotice, setOpsNotice] = useState<string | null>(null);
 
   const handleRandomizeShow = () => {
+    if (isNcaa) return;
     const rolled = generateRandomHalftimeShow(seasonYear, false);
     onUpdateHalftimeShow(rolled);
     setOpsNotice(
@@ -129,6 +134,7 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   };
 
   const handleLockShow = () => {
+    if (isNcaa) return;
     const lockedConfig: HalftimeShowConfig = { ...halftimeShow, locked: true };
     onUpdateHalftimeShow(lockedConfig);
     setOpsNotice(
@@ -144,13 +150,17 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-xs font-semibold text-amber-400">
-            NFL COMMISSIONER OFFICE · LEAGUE-WIDE OPERATIONS
+            {isNcaa
+              ? 'NCAA FBS LEAGUE OPERATIONS · COLLEGE POSTSEASON SYSTEM'
+              : 'NFL COMMISSIONER OFFICE · LEAGUE-WIDE OPERATIONS'}
           </div>
           <h1 className="font-display font-extrabold text-3xl text-white tracking-tight mt-0.5">
-            NFL Operations Center
+            {isNcaa ? 'College Operations Center' : 'NFL Operations Center'}
           </h1>
           <p className="text-sm text-slate-400 mt-0.5">
-            Independent from single-club Franchise Mode: produce the Super Bowl Halftime Show with random stars, choose the Super Bowl site, commission Expansion franchises, and oversee the 100-season calendar.
+            {isNcaa
+              ? 'Super Bowl Halftime Show, Super Bowl Site Selector, and Expansion Commission are locked in NCAA College Football mode (postseason uses the 12-team CFP & Bowl System).'
+              : 'Independent from single-club Franchise Mode: produce the Super Bowl Halftime Show with random stars, choose the Super Bowl site, commission Expansion franchises, and oversee the 100-season calendar.'}
           </p>
         </div>
 
@@ -158,7 +168,7 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
           onClick={onReturnToFranchise}
           className="px-4 py-2 rounded-lg bg-[#131A26] hover:bg-[#1C2636] border border-white/15 text-xs font-semibold text-white whitespace-nowrap"
         >
-          ← Back to Franchise Mode
+          {isNcaa ? '← Back to College Dynasty' : '← Back to Franchise Mode'}
         </button>
       </div>
 
@@ -167,29 +177,47 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
         <button
           onClick={() => setSubTab('HALFTIME')}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
-            subTab === 'HALFTIME' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            subTab === 'HALFTIME'
+              ? isNcaa
+                ? 'bg-slate-800 border border-amber-500/40 text-amber-300'
+                : 'bg-amber-500 text-slate-950'
+              : isNcaa
+              ? 'text-slate-500 hover:text-slate-300'
+              : 'text-slate-400 hover:text-white'
           }`}
         >
-          <Mic2 className="w-3.5 h-3.5" />
-          Super Bowl Halftime Show
+          {isNcaa ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Mic2 className="w-3.5 h-3.5" />}
+          Super Bowl Halftime Show {isNcaa ? '(Locked)' : ''}
         </button>
         <button
           onClick={() => setSubTab('SUPER_BOWL_SITE')}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
-            subTab === 'SUPER_BOWL_SITE' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            subTab === 'SUPER_BOWL_SITE'
+              ? isNcaa
+                ? 'bg-slate-800 border border-amber-500/40 text-amber-300'
+                : 'bg-amber-500 text-slate-950'
+              : isNcaa
+              ? 'text-slate-500 hover:text-slate-300'
+              : 'text-slate-400 hover:text-white'
           }`}
         >
-          <Trophy className="w-3.5 h-3.5" />
-          Super Bowl Site Selector
+          {isNcaa ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Trophy className="w-3.5 h-3.5" />}
+          Super Bowl Site Selector {isNcaa ? '(Locked)' : ''}
         </button>
         <button
           onClick={() => setSubTab('EXPANSION')}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
-            subTab === 'EXPANSION' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            subTab === 'EXPANSION'
+              ? isNcaa
+                ? 'bg-slate-800 border border-amber-500/40 text-amber-300'
+                : 'bg-amber-500 text-slate-950'
+              : isNcaa
+              ? 'text-slate-500 hover:text-slate-300'
+              : 'text-slate-400 hover:text-white'
           }`}
         >
-          <Globe2 className="w-3.5 h-3.5" />
-          Expansion Commission ({teams.length} Teams)
+          {isNcaa ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Globe2 className="w-3.5 h-3.5" />}
+          {isNcaa ? 'Expansion Commission (Locked)' : `Expansion Commission (${teams.length} Teams)`}
         </button>
         <button
           onClick={() => setSubTab('CALENDAR')}
@@ -215,7 +243,40 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
       )}
 
       {/* TAB 1: SUPER BOWL HALFTIME SHOW PRODUCER */}
-      {subTab === 'HALFTIME' && (
+      {subTab === 'HALFTIME' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              Super Bowl Halftime Show Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              The Super Bowl Halftime Show producer is only available in NFL Franchise Mode. In NCAA College Football mode, postseason broadcasts feature university marching bands, bowl traditions, and the 12-Team College Football Playoff.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setSubTab('CALENDAR')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              View League Calendar
+            </button>
+            <button
+              onClick={onReturnToFranchise}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              Return to College Dynasty
+            </button>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'HALFTIME' && !isNcaa && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Producer Card */}
@@ -416,7 +477,40 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
       )}
 
       {/* TAB: SUPER BOWL SITE SELECTOR */}
-      {subTab === 'SUPER_BOWL_SITE' && (
+      {subTab === 'SUPER_BOWL_SITE' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              Super Bowl Site Selector Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Super Bowl host stadium selection is exclusive to NFL Franchise Mode. In NCAA College Football mode, postseason games are hosted across New Year&apos;s Six Bowl venues and the 12-Team CFP bracket.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setSubTab('CALENDAR')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              View League Calendar
+            </button>
+            <button
+              onClick={onReturnToFranchise}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              Return to College Dynasty
+            </button>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'SUPER_BOWL_SITE' && !isNcaa && (
         <div className="space-y-6">
           <div className="rounded-xl bg-[#131A26] border border-white/10 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
@@ -504,7 +598,40 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
       )}
 
       {/* TAB 2: EXPANSION COMMISSION */}
-      {subTab === 'EXPANSION' && (
+      {subTab === 'EXPANSION' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              Expansion Commission Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              You cannot expand a college team. NCAA FBS conferences and member universities cannot commission pro expansion franchises or add expansion teams in College Football mode.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setSubTab('CALENDAR')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              View League Calendar
+            </button>
+            <button
+              onClick={onReturnToFranchise}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              Return to College Dynasty
+            </button>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'EXPANSION' && !isNcaa && (
         <ExpansionHubView
           teams={teams}
           seasonYear={seasonYear}
