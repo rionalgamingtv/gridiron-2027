@@ -19,6 +19,7 @@ import {
   Team,
 } from '../types/nfl';
 import { COACH_ROLE_META, calculateFranchiseValuationB, getCoachByRole } from '../utils/franchiseEngine';
+import { getCoachRoleTitle, getCoachRoleShort } from '../utils/coachRoleHelper';
 
 interface OwnerModeViewProps {
   leagueMode?: LeagueMode;
@@ -257,12 +258,13 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
               const staff = getCoachByRole(team, role);
               const isVacant = staff.name === 'Vacant (Interim)';
               const collegeOrigin = isCollegeBackground(staff);
+              const roleShort = getCoachRoleShort(role, isNcaa);
               return (
                 <div key={role} className="rounded-xl bg-[#131A26] border border-white/10 p-5 flex flex-col justify-between gap-4">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-mono-tabular text-amber-400 font-semibold uppercase tracking-wide">
-                        {meta.title} ({role})
+                        {getCoachRoleTitle(role, isNcaa)} ({getCoachRoleShort(role, isNcaa)})
                       </span>
                       <span className="font-display font-extrabold text-2xl text-white tabular-nums">
                         {staff.ovr} OVR
@@ -307,7 +309,7 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
                       onClick={() => jumpToRoleMarket(role)}
                       className="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
                     >
-                      Browse {role} ({roleCandidateCounts[role]})
+                      Browse {roleShort} ({roleCandidateCounts[role]})
                     </button>
                   </div>
                 </div>
@@ -327,17 +329,20 @@ export const OwnerModeView: React.FC<OwnerModeViewProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0F17] border border-white/10 text-xs">
-                {STAFF_ROLES_ORDER.map((r) => (
-                  <button
-                    key={r}
-                    onClick={() => setHireRoleFilter(r)}
-                    className={`px-3 py-1.5 rounded font-semibold tabular-nums transition-colors ${
-                      hireRoleFilter === r ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {r} ({roleCandidateCounts[r]})
-                  </button>
-                ))}
+                {STAFF_ROLES_ORDER.map((r) => {
+                  const rLabel = r === 'GM' ? (isNcaa ? 'AD' : 'GM') : r;
+                  return (
+                    <button
+                      key={r}
+                      onClick={() => setHireRoleFilter(r)}
+                      className={`px-3 py-1.5 rounded font-semibold tabular-nums transition-colors ${
+                        hireRoleFilter === r ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {rLabel} ({roleCandidateCounts[r]})
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
