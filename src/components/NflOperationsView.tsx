@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
-import { Calendar, CheckCircle2, Globe2, Lock, MapPin, Mic2, Shuffle, Sparkles, Trophy, Tv } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Ban, Calendar, CheckCircle2, Globe2, Lock, MapPin, Mic2, Plus, Shuffle, Sparkles, Trash2, Trophy, Tv } from 'lucide-react';
 import {
   HalftimeShowConfig,
   LeagueMode,
   LeaguePhase,
+  NflBlacklistEntry,
   PendingExpansion,
+  Player,
+  Position,
   Team,
 } from '../types/nfl';
 import {
@@ -15,6 +18,7 @@ import {
   MAX_FRANCHISE_SEASONS,
   NFL_DRAFT_HOST_CITIES,
   generateRandomHalftimeShow,
+  normalizeBlacklistName,
   pickNextDraftHost,
 } from '../utils/franchiseEngine';
 import { ExpansionHubView } from './ExpansionHubView';
@@ -22,6 +26,7 @@ import { ExpansionHubView } from './ExpansionHubView';
 interface NflOperationsViewProps {
   leagueMode?: LeagueMode;
   teams: Team[];
+  players?: Player[];
   seasonYear: number;
   franchiseSeasonNumber: number;
   currentWeek: number;
@@ -34,6 +39,7 @@ interface NflOperationsViewProps {
   pendingExpansions: PendingExpansion[];
   halftimeShow: HalftimeShowConfig;
   halftimeHistory: HalftimeShowConfig[];
+  blacklist?: NflBlacklistEntry[];
   onUpdateHalftimeShow: (config: HalftimeShowConfig) => void;
   onUpdateDraftHost: (city: string, venue: string) => void;
   onUpdateSuperBowlSite: (venue: string, city: string) => void;
@@ -41,10 +47,12 @@ interface NflOperationsViewProps {
   onScheduleExpansion: (spec: PendingExpansion) => void;
   onActivateScheduledNow: (pendingId: string, takeControl: boolean) => void;
   onCancelScheduled: (pendingId: string) => void;
+  onAddBlacklistEntry?: (entry: { name: string; position?: Position; reason: string }) => void;
+  onRemoveBlacklistEntry?: (entryId: string) => void;
   onReturnToFranchise: () => void;
 }
 
-type OpsSubTab = 'HALFTIME' | 'SUPER_BOWL_SITE' | 'EXPANSION' | 'CALENDAR';
+type OpsSubTab = 'HALFTIME' | 'SUPER_BOWL_SITE' | 'EXPANSION' | 'BLACKLIST' | 'CALENDAR';
 
 const CALENDAR_MILESTONES: {
   phase: LeaguePhase;
@@ -99,6 +107,7 @@ const CALENDAR_MILESTONES: {
 export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   leagueMode = 'NFL',
   teams,
+  players = [],
   seasonYear,
   franchiseSeasonNumber,
   currentWeek,
@@ -111,6 +120,7 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   pendingExpansions,
   halftimeShow,
   halftimeHistory,
+  blacklist = [],
   onUpdateHalftimeShow,
   onUpdateDraftHost,
   onUpdateSuperBowlSite,
@@ -118,11 +128,50 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
   onScheduleExpansion,
   onActivateScheduledNow,
   onCancelScheduled,
+  onAddBlacklistEntry,
+  onRemoveBlacklistEntry,
   onReturnToFranchise,
 }) => {
   const isNcaa = leagueMode === 'NCAA';
   const [subTab, setSubTab] = useState<OpsSubTab>(() => (isNcaa ? 'CALENDAR' : 'HALFTIME'));
   const [opsNotice, setOpsNotice] = useState<string | null>(null);
+  const [blSelectedId, setBlSelectedId] = useState<string>('CUSTOM');
+  const [blName, setBlName] = useState('');
+  const [blPosition, setBlPosition] = useState<Position>('QB');
+  const [blReason, setBlReason] = useState('');
+
+  const availableToBlacklist = useMemo(() => {
+    const blockedSet = new Set(blacklist.map((b) => normalizeBlacklistName(b.name)));
+    return [...players]
+      .filter((p) => !blockedSet.has(normalizeBlacklistName(p.name)))
+      .sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name))
+      .slice(0, 120);
+  }, [players, blacklist]);
+
+  const handleAddBlacklistSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isNcaa || !onAddBlacklistEntry) return;
+    const trimmedName = blName.trim();
+    if (!trimmedName) return;
+    const alreadyExists = blacklist.some(
+      (b) => normalizeBlacklistName(b.name) === normalizeBlacklistName(trimmedName)
+    );
+    if (alreadyExists) {
+      setOpsNotice(`${trimmedName} is already on the NFL Blacklist.`);
+      return;
+    }
+    const cleanReason =
+      blReason.trim() || 'Placed on NFL Commissioner Ineligible / Blacklist.';
+    onAddBlacklistEntry({
+      name: trimmedName,
+      position: blPosition,
+      reason: cleanReason,
+    });
+    setOpsNotice(`${trimmedName} added to the NFL Blacklist and barred from signing.`);
+    setBlSelectedId('CUSTOM');
+    setBlName('');
+    setBlReason('');
+  };
 
   const handleRandomizeShow = () => {
     if (isNcaa) return;
@@ -218,6 +267,21 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
         >
           {isNcaa ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Globe2 className="w-3.5 h-3.5" />}
           {isNcaa ? 'Expansion Commission (Locked)' : `Expansion Commission (${teams.length} Teams)`}
+        </button>
+        <button
+          onClick={() => setSubTab('BLACKLIST')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+            subTab === 'BLACKLIST'
+              ? isNcaa
+                ? 'bg-slate-800 border border-amber-500/40 text-amber-300'
+                : 'bg-amber-500 text-slate-950'
+              : isNcaa
+              ? 'text-slate-500 hover:text-slate-300'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          {isNcaa ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Ban className="w-3.5 h-3.5" />}
+          {isNcaa ? 'League Blacklist (Locked)' : `League Blacklist (${blacklist.length})`}
         </button>
         <button
           onClick={() => setSubTab('CALENDAR')}
@@ -642,6 +706,204 @@ export const NflOperationsView: React.FC<NflOperationsViewProps> = ({
           onActivateScheduledNow={onActivateScheduledNow}
           onCancelScheduled={onCancelScheduled}
         />
+      )}
+
+      {/* TAB: NFL LEAGUE BLACKLIST */}
+      {subTab === 'BLACKLIST' && isNcaa && (
+        <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-8 text-center space-y-4">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+            <Lock className="w-7 h-7 text-amber-400" />
+          </div>
+          <div className="space-y-1.5 max-w-xl mx-auto">
+            <div className="text-xs font-mono-tabular uppercase tracking-widest text-amber-400 font-bold">
+              NFL-Only Feature · Locked in NCAA Mode
+            </div>
+            <h2 className="font-display font-extrabold text-2xl text-white">
+              NFL League Blacklist Is Locked
+            </h2>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              The NFL League Blacklist applies exclusively to NFL Commissioner Operations and Free Agency. College rosters follow NCAA eligibility and Transfer Portal rules.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => setSubTab('CALENDAR')}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+            >
+              View League Calendar
+            </button>
+            <button
+              onClick={onReturnToFranchise}
+              className="px-4 py-2 rounded-lg bg-[#0B0F17] hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white"
+            >
+              Return to College Dynasty
+            </button>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'BLACKLIST' && !isNcaa && (
+        <div className="space-y-6">
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+              <div>
+                <div className="text-xs text-red-400 font-semibold">
+                  NFL Commissioner Disciplinary &amp; Signing Ban Registry
+                </div>
+                <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
+                  NFL League Blacklist
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Players on this list cannot be signed by any NFL franchise in Free Agency. Remove a player to lift their signing restriction, or add any player below.
+                </p>
+              </div>
+              <div className="text-right font-mono-tabular">
+                <div className="text-xs text-slate-400">Barred Players</div>
+                <div className="font-display font-extrabold text-2xl text-red-400 tabular-nums">
+                  {blacklist.length}
+                </div>
+              </div>
+            </div>
+
+            {/* Add Player to Blacklist Form */}
+            <form
+              onSubmit={handleAddBlacklistSubmit}
+              className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 space-y-3"
+            >
+              <div className="text-xs font-semibold text-white">Add Player to Blacklist</div>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Pick Player or Enter Custom
+                  </label>
+                  <select
+                    value={blSelectedId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBlSelectedId(val);
+                      if (val !== 'CUSTOM') {
+                        const chosen = players.find((p) => p.id === val);
+                        if (chosen) {
+                          setBlName(chosen.name);
+                          setBlPosition(chosen.position);
+                        }
+                      }
+                    }}
+                    className="w-full rounded-lg bg-[#131A26] border border-white/15 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="CUSTOM">Custom Name / Manual Entry</option>
+                    {availableToBlacklist.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.position} · {p.ovr} OVR)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-slate-400 mb-1">Player Name</label>
+                  <input
+                    type="text"
+                    value={blName}
+                    onChange={(e) => {
+                      setBlName(e.target.value);
+                      if (blSelectedId !== 'CUSTOM') setBlSelectedId('CUSTOM');
+                    }}
+                    placeholder="e.g. Player Name"
+                    className="w-full rounded-lg bg-[#131A26] border border-white/15 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div className="md:col-span-1">
+                  <label className="block text-[11px] text-slate-400 mb-1">Pos</label>
+                  <select
+                    value={blPosition}
+                    onChange={(e) => setBlPosition(e.target.value as Position)}
+                    className="w-full rounded-lg bg-[#131A26] border border-white/15 px-2 py-2 text-xs text-white"
+                  >
+                    {(['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K'] as Position[]).map((pos) => (
+                      <option key={pos} value={pos}>
+                        {pos}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-slate-400 mb-1">Ban / Ineligibility Reason</label>
+                  <input
+                    type="text"
+                    value={blReason}
+                    onChange={(e) => setBlReason(e.target.value)}
+                    placeholder="Reason for signing ban..."
+                    className="w-full rounded-lg bg-[#131A26] border border-white/15 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={!blName.trim()}
+                    className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-bold whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* Blacklist Table */}
+            {blacklist.length === 0 ? (
+              <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-8 text-center text-sm text-slate-400">
+                No players are currently on the NFL Blacklist. Use the Add form above to place a player on the restricted list.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-white/10 bg-[#0B0F17]">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/10 bg-[#0E141E] text-xs text-slate-400">
+                      <th className="text-left py-3 px-4">Player</th>
+                      <th className="text-left py-3 px-3">Pos</th>
+                      <th className="text-left py-3 px-4">League Ruling &amp; Reason</th>
+                      <th className="text-right py-3 px-4">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blacklist.map((entry) => (
+                      <tr key={entry.id} className="border-b border-white/5 hover:bg-white/[0.02]">
+                        <td className="py-3 px-4 font-semibold text-white whitespace-nowrap">
+                          {entry.name}
+                          <div className="text-[11px] font-normal text-red-400">
+                            Cannot Be Signed
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 font-mono-tabular text-xs text-slate-300">
+                          {entry.position ?? '—'}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-300 leading-relaxed max-w-xl">
+                          {entry.reason}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            onClick={() => {
+                              onRemoveBlacklistEntry?.(entry.id);
+                              setOpsNotice(`${entry.name} removed from the NFL Blacklist and is now eligible to be signed.`);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-[#131A26] hover:bg-slate-800 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* TAB 3: LEAGUE CALENDAR & 100-SEASON ROADMAP */}

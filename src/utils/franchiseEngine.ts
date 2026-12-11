@@ -16,9 +16,15 @@ import {
   DraftProspect,
   HalftimeShowConfig,
   InjurySeverity,
+  LeagueMode,
   LeaguePhase,
   LiveGameBoxEntry,
+  MatchupWeather,
   NewsItem,
+  NflBlacklistEntry,
+  NflPlayerOfWeekEntry,
+  NflPowerRankingEntry,
+  NflShopOffer,
   PendingExpansion,
   Player,
   PlayoffSeed,
@@ -32,6 +38,20 @@ import {
   SuspensionReason,
   Team,
 } from '../types/nfl';
+
+export function getDifficultyLabel(difficulty: Difficulty, leagueMode: LeagueMode = 'NFL'): string {
+  const isNcaa = leagueMode === 'NCAA';
+  switch (difficulty) {
+    case 'ROOKIE':
+      return isNcaa ? 'Freshman' : 'Rookie';
+    case 'PRO':
+      return isNcaa ? 'Varsity' : 'Pro';
+    case 'ALL_PRO':
+      return isNcaa ? 'All-American' : 'All-Pro';
+    case 'ALL_MADDEN':
+      return isNcaa ? 'Heisman' : 'All-Madden';
+  }
+}
 
 export const COACH_ROLE_META: Record<
   CoachRole,
@@ -103,7 +123,12 @@ export function ensureTeamStaff(team: Team, idx = 0): Team {
 }
 
 export function isPlayerUnavailable(p: Player): boolean {
-  return p.suspensionWeeks > 0 || (p.injuryWeeks ?? 0) > 0 || Boolean(p.onInjuredReserve);
+  return (
+    p.recruitStatus === 'INCOMING_COMMIT' ||
+    p.suspensionWeeks > 0 ||
+    (p.injuryWeeks ?? 0) > 0 ||
+    Boolean(p.onInjuredReserve)
+  );
 }
 
 export function canMoveToInjuredReserve(p: Player): boolean {
@@ -442,6 +467,7 @@ export function buildExpansionTeamAndRoster(
         defInt: 0,
         fgMade: 0,
         fgAtt: 0,
+        fumbles: 0,
       },
     };
   });
@@ -625,14 +651,15 @@ export function simulateCpuGame(
   const homeRat = getTeamRatings(home, players);
   const awayRat = getTeamRatings(away, players);
 
-  const diffEdge = difficulty === 'ALL_MADDEN' ? 1.5 : difficulty === 'ALL_PRO' ? 1 : 0;
+  const diffEdge =
+    difficulty === 'ALL_MADDEN' ? 2.0 : difficulty === 'ALL_PRO' ? 1.0 : difficulty === 'PRO' ? 0 : -1.5;
   const homePower = homeRat.ovr + 2.2 + (Math.random() * 14 - 7); // Home field advantage
   const awayPower = awayRat.ovr + diffEdge + (Math.random() * 14 - 7);
 
   const makeQtrPts = (power: number) => {
     const base = Math.max(0, Math.round((power - 68) * 0.25 + Math.random() * 9));
-    // Snap to realistic NFL scores (0, 3, 6, 7, 10, 14)
-    const buckets = [0, 0, 3, 3, 7, 7, 7, 10, 14];
+    // Snap to realistic football quarter totals (0, FG=3, TD+miss=6, TD+PAT=7, TD+2PT=8, 10, 14)
+    const buckets = [0, 0, 3, 3, 6, 7, 7, 7, 8, 10, 14];
     const idx = Math.min(buckets.length - 1, Math.max(0, Math.floor((base / 14) * buckets.length)));
     return buckets[idx];
   };
@@ -716,22 +743,31 @@ export function simulateCpuGame(
 
     let gCompletions = 0;
     let gAttempts = 0;
+    let gFumbles = 0;
     if (roles.qb1Id && p.id === roles.qb1Id) {
-      gPassYds = Math.round(175 + Math.random() * 145 + (p.ovr - 80) * 3);
-      gCompletions = Math.round(gPassYds / 11.2 + Math.random() * 3);
-      gAttempts = Math.round(gCompletions * 1.55);
+      const compPct = Math.max(
+        0.5,
+        Math.min(0.76, 0.585 + (p.ovr - 78) * 0.0065 + (Math.random() * 0.08 - 0.04))
+      );
+      gAttempts = Math.max(20, Math.round(25 + Math.random() * 14));
+      gCompletions = Math.min(gAttempts, Math.max(10, Math.round(gAttempts * compPct)));
+      gPassYds = Math.round(gCompletions * (10.2 + Math.random() * 2.8));
       gPassTD = Math.max(0, Math.round(totalTDs * 0.68));
-      gIntThrown = Math.random() < 0.38 ? 1 : 0;
+      gIntThrown = Math.random() < 0.36 ? 1 : 0;
+      gFumbles = Math.random() < 0.25 ? 1 : 0;
       stats.passYards += gPassYds;
       stats.completions += gCompletions;
       stats.attempts += gAttempts;
       stats.passTD += gPassTD;
       stats.interceptions += gIntThrown;
+      stats.fumbles += gFumbles;
     } else if (roles.rb1Id && p.id === roles.rb1Id) {
       gRushYds = Math.round(45 + Math.random() * 78 + (p.ovr - 80) * 1.5);
       gRushTD = Math.max(0, totalTDs - Math.round(totalTDs * 0.68));
+      gFumbles = Math.random() < 0.28 ? 1 : 0;
       stats.rushYards += gRushYds;
       stats.rushTD += gRushTD;
+      stats.fumbles += gFumbles;
     } else if (roles.wrTopIds.includes(p.id)) {
       const rank = roles.wrTopIds.indexOf(p.id);
       const factor = rank === 0 ? 1 : rank === 1 ? 0.72 : 0.45;
@@ -764,6 +800,7 @@ export function simulateCpuGame(
 
     const hasNotableStat =
       gPassYds > 0 ||
+      gAttempts > 0 ||
       gRushYds > 0 ||
       gRec > 0 ||
       gSacks > 0 ||
@@ -788,6 +825,7 @@ export function simulateCpuGame(
         tackles: gTackles,
         sacks: gSacks,
         defInt: gDefInt,
+        fumbles: gFumbles,
       };
       const mvpScore =
         (gPassYds * 0.05 + gPassTD * 6 + gRushYds * 0.1 + gRushTD * 6 + gRecYds * 0.1 + gRecTD * 6 + gDefInt * 8 + gSacks * 4) *
@@ -1851,6 +1889,7 @@ export function buildRookieFromProspect(
       defInt: 0,
       fgMade: 0,
       fgAtt: 0,
+      fumbles: 0,
     },
   };
 }
@@ -1964,6 +2003,11 @@ export const LEAGUE_PHASE_META: Record<
     calendarWindow: 'August (3 Games + Week 4 Bye)',
     summary: '4-week exhibition slate: 3 live preseason games followed by a league-wide Week 4 Bye before Regular Season Kickoff.',
   },
+  SPRING_PRACTICE: {
+    label: 'NCAA Spring Practice & Spring Game',
+    calendarWindow: 'March – April (Spring Camp)',
+    summary: 'Incoming recruiting commits are held off the active roster until Spring Practice and the Annual Spring Game are completed.',
+  },
 };
 
 export function createEmptyCareerStats(): CareerStatTotals {
@@ -1985,6 +2029,7 @@ export function createEmptyCareerStats(): CareerStatTotals {
     defInt: 0,
     fgMade: 0,
     fgAtt: 0,
+    fumbles: 0,
     rings: 0,
     proBowls: 0,
   };
@@ -2015,6 +2060,7 @@ export function resetPlayerSeasonStats(players: Player[]): Player[] {
       defInt: 0,
       fgMade: 0,
       fgAtt: 0,
+      fumbles: 0,
     },
   }));
 }
@@ -2231,6 +2277,7 @@ export function foldSeasonAndProcessRetirements(params: {
       defInt: prevCareer.defInt + p.stats.defInt,
       fgMade: prevCareer.fgMade + p.stats.fgMade,
       fgAtt: prevCareer.fgAtt + p.stats.fgAtt,
+      fumbles: prevCareer.fumbles + p.stats.fumbles,
       rings: prevCareer.rings + (wonRing ? 1 : 0),
       proBowls: (prevCareer.proBowls ?? 0) + (madeProBowl ? 1 : 0),
     };
@@ -2332,6 +2379,7 @@ export function foldSeasonAndProcessRetirements(params: {
             defInt: 0,
             fgMade: 0,
             fgAtt: 0,
+            fumbles: 0,
           },
     });
   }
@@ -2406,6 +2454,7 @@ export function foldSeasonAndProcessRetirements(params: {
             defInt: 0,
             fgMade: 0,
             fgAtt: 0,
+            fumbles: 0,
           },
           careerStats: createEmptyCareerStats(),
         });
@@ -3456,6 +3505,425 @@ export const CLASSIC_SUPER_BOWL_STADIUMS: SuperBowlSiteOption[] = [
     roof: 'Open-Air',
   },
 ];
+
+export const NFL_FRANCHISE_TAG_COSTS: Record<Position, number> = {
+  QB: 38.5,
+  WR: 23.8,
+  DL: 22.4,
+  LB: 21.6,
+  OL: 21.2,
+  CB: 19.8,
+  S: 17.1,
+  TE: 12.8,
+  RB: 12.6,
+  K: 6.1,
+  P: 6.1,
+};
+
+export function getFranchiseTagCost(position: Position): number {
+  return NFL_FRANCHISE_TAG_COSTS[position] ?? 18.0;
+}
+
+export function calculateExtensionChance(
+  player: Player,
+  extraYears: number,
+  offerSalaryM: number,
+  teamWins: number
+): number {
+  const baselineAsk = Math.max(1.2, player.askingPrice || player.salary);
+  const ratio = offerSalaryM / baselineAsk;
+  let chance = 52 + (ratio - 1) * 95;
+  chance += Math.min(10, teamWins * 0.9);
+  if (extraYears >= 3 && player.age >= 29) chance += 8;
+  if (extraYears >= 4 && player.ovr >= 88 && ratio < 1.0) chance -= 10;
+  return Math.max(10, Math.min(98, Math.round(chance)));
+}
+
+export function computeNflPowerRankings(
+  teams: Team[],
+  players: Player[],
+  schedule: ScheduledGame[]
+): NflPowerRankingEntry[] {
+  const rankEntries = computeLeagueTeamRankings(teams, players, schedule);
+  const rankMetaMap = new Map(rankEntries.map((r) => [r.team.id, r]));
+
+  const scored = teams.map((team) => {
+    const meta = rankMetaMap.get(team.id);
+    const ratings = getTeamRatings(team, players);
+    const gamesPlayed = team.wins + team.losses + team.ties;
+    const winPct = gamesPlayed > 0 ? (team.wins + team.ties * 0.5) / gamesPlayed : 0.5;
+    const pd = team.pf - team.pa;
+    const avgPd = gamesPlayed > 0 ? pd / gamesPlayed : 0;
+    const powerScore = Number(
+      (ratings.ovr * 0.65 + winPct * 32 + Math.max(-14, Math.min(14, avgPd)) * 0.85).toFixed(1)
+    );
+    const tierLabel: NflPowerRankingEntry['tierLabel'] =
+      powerScore >= 79
+        ? 'Super Bowl Contender'
+        : powerScore >= 71
+          ? 'Playoff Mix'
+          : powerScore >= 64
+            ? 'In The Hunt'
+            : 'Rebuilding';
+
+    return {
+      team,
+      ovr: ratings.ovr,
+      offRank: meta?.offRank ?? 16,
+      defRank: meta?.defRank ?? 16,
+      pointDiff: pd,
+      powerScore,
+      tierLabel,
+    };
+  });
+
+  scored.sort((a, b) => b.powerScore - a.powerScore || b.pointDiff - a.pointDiff || b.ovr - a.ovr);
+  return scored.map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }));
+}
+
+export function computeNflPlayersOfWeek(
+  teams: Team[],
+  players: Player[]
+): NflPlayerOfWeekEntry[] {
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+  const result: NflPlayerOfWeekEntry[] = [];
+
+  for (const conf of ['AFC', 'NFC'] as Conference[]) {
+    const offCandidates = players
+      .filter((p) => {
+        const tm = p.teamId ? teamMap.get(p.teamId) : undefined;
+        return tm && tm.conference === conf && ['QB', 'RB', 'WR', 'TE'].includes(p.position);
+      })
+      .map((p) => {
+        const tm = teamMap.get(p.teamId!)!;
+        const s = p.stats;
+        const hasStats = s.gamesPlayed > 0;
+        const score = hasStats
+          ? s.passYards * 0.045 +
+            s.passTD * 5 +
+            s.rushYards * 0.12 +
+            s.rushTD * 6 +
+            s.recYards * 0.12 +
+            s.recTD * 6 -
+            s.interceptions * 2 +
+            tm.wins * 1.5
+          : p.ovr * 0.8;
+        const statLine = hasStats
+          ? p.position === 'QB'
+            ? `${s.passYards} PYD · ${s.passTD} TD`
+            : p.position === 'RB'
+              ? `${s.rushYards} RYD · ${s.rushTD} TD`
+              : `${s.receptions} REC · ${s.recYards} YD · ${s.recTD} TD`
+          : `${p.ovr} OVR Star`;
+        return { player: p, team: tm, score, statLine };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const defCandidates = players
+      .filter((p) => {
+        const tm = p.teamId ? teamMap.get(p.teamId) : undefined;
+        return tm && tm.conference === conf && ['DL', 'LB', 'CB', 'S'].includes(p.position);
+      })
+      .map((p) => {
+        const tm = teamMap.get(p.teamId!)!;
+        const s = p.stats;
+        const hasStats = s.gamesPlayed > 0;
+        const score = hasStats
+          ? s.tackles * 1.4 + s.sacks * 6.5 + s.defInt * 8 + tm.wins * 1.2
+          : p.ovr * 0.8;
+        const statLine = hasStats
+          ? `${s.tackles} TKL · ${s.sacks} SCK · ${s.defInt} INT`
+          : `${p.ovr} OVR Anchor`;
+        return { player: p, team: tm, score, statLine };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    if (offCandidates[0]) {
+      result.push({
+        conference: conf,
+        side: 'OFFENSE',
+        player: offCandidates[0].player,
+        team: offCandidates[0].team,
+        statLine: offCandidates[0].statLine,
+        score: Math.round(offCandidates[0].score),
+      });
+    }
+    if (defCandidates[0]) {
+      result.push({
+        conference: conf,
+        side: 'DEFENSE',
+        player: defCandidates[0].player,
+        team: defCandidates[0].team,
+        statLine: defCandidates[0].statLine,
+        score: Math.round(defCandidates[0].score),
+      });
+    }
+  }
+
+  return result;
+}
+
+const COLD_STATES_RE = /\b(NY|NJ|MA|PA|OH|MI|WI|MN|IL|IN|CO|WA|OR|ID|UT|NE|IA|WY|KS|MO|MD)\b/i;
+
+export function getMatchupWeather(
+  homeTeam: Team,
+  week: number,
+  _leagueMode: LeagueMode = 'NFL'
+): MatchupWeather {
+  if (homeTeam.stadium.roof === 'Fixed Dome') {
+    return {
+      condition: 'Dome',
+      tempF: 72,
+      windMph: 0,
+      passMod: 1.02,
+      kickMod: 0,
+      label: 'Dome · 72°F · Calm',
+    };
+  }
+
+  // Deterministic seed per team + week so weather stays stable across renders
+  let hash = week * 37;
+  for (let i = 0; i < homeTeam.id.length; i++) {
+    hash = (hash * 31 + homeTeam.id.charCodeAt(i)) % 9973;
+  }
+
+  const isColdClimate =
+    COLD_STATES_RE.test(homeTeam.city) ||
+    COLD_STATES_RE.test(homeTeam.state ?? '') ||
+    ['buf', 'gb', 'chi', 'ne', 'cle', 'pit', 'kc', 'den', 'bal', 'cin', 'nyj', 'nyg', 'phi', 'was', 'sea'].includes(
+      homeTeam.id
+    );
+
+  const lateSeason = week >= 11;
+  const roll = hash % 100;
+
+  if (homeTeam.stadium.roof === 'Retractable' && roll < 70) {
+    return {
+      condition: 'Dome',
+      tempF: 70,
+      windMph: 2,
+      passMod: 1.01,
+      kickMod: 0,
+      label: 'Roof Closed · 70°F · 2 mph',
+    };
+  }
+
+  if (isColdClimate && lateSeason && roll < 26) {
+    const temp = 22 + (hash % 11);
+    const wind = 10 + (hash % 9);
+    return {
+      condition: 'Snow',
+      tempF: temp,
+      windMph: wind,
+      passMod: 0.93,
+      kickMod: 3,
+      label: `Snow Flurries · ${temp}°F · ${wind} mph`,
+    };
+  }
+
+  if (roll >= 26 && roll < 44) {
+    const temp = isColdClimate ? 41 + (hash % 12) : 58 + (hash % 14);
+    const wind = 9 + (hash % 8);
+    return {
+      condition: 'Rain',
+      tempF: temp,
+      windMph: wind,
+      passMod: 0.94,
+      kickMod: 2,
+      label: `Steady Rain · ${temp}°F · ${wind} mph`,
+    };
+  }
+
+  if (roll >= 44 && roll < 62) {
+    const temp = isColdClimate ? (lateSeason ? 34 : 52) : 68;
+    const wind = 14 + (hash % 8);
+    return {
+      condition: 'Windy',
+      tempF: temp,
+      windMph: wind,
+      passMod: 0.95,
+      kickMod: 3,
+      label: `Gusty Winds · ${temp}°F · ${wind} mph`,
+    };
+  }
+
+  if (isColdClimate && lateSeason) {
+    const temp = 29 + (hash % 14);
+    const wind = 5 + (hash % 6);
+    return {
+      condition: 'Crisp',
+      tempF: temp,
+      windMph: wind,
+      passMod: 1.0,
+      kickMod: 1,
+      label: `Crisp Cold · ${temp}°F · ${wind} mph`,
+    };
+  }
+
+  const clearTemp = isColdClimate ? 58 + (hash % 12) : 71 + (hash % 13);
+  const clearWind = 3 + (hash % 6);
+  return {
+    condition: 'Clear',
+    tempF: clearTemp,
+    windMph: clearWind,
+    passMod: 1.02,
+    kickMod: 0,
+    label: `Clear Skies · ${clearTemp}°F · ${clearWind} mph`,
+  };
+}
+
+export function generatePlayerShopOffers(params: {
+  player: Player;
+  userTeam: Team;
+  teams: Team[];
+  allPlayers: Player[];
+  draftPicks: DraftPick[];
+  upcomingDraftYear: number;
+}): NflShopOffer[] {
+  const { player, userTeam, teams, allPlayers, draftPicks, upcomingDraftYear } = params;
+  const targetVal = getPlayerTradeValue(player);
+  const userPay = calculateTeamPayroll(userTeam, allPlayers);
+  const candidates = teams.filter((t) => t.id !== userTeam.id);
+
+  // Rank CPU teams by need at this position + available cap space
+  const scoredPartners = candidates
+    .map((partner) => {
+      const pPay = calculateTeamPayroll(partner, allPlayers);
+      const capAfter = pPay.capSpace - player.salary;
+      if (capAfter < 0) return null;
+      const partnerPosPlayers = allPlayers
+        .filter((p) => p.teamId === partner.id && p.position === player.position)
+        .sort((a, b) => b.ovr - a.ovr);
+      const topAtPos = partnerPosPlayers[0]?.ovr ?? 70;
+      const needBonus = Math.max(0, 86 - topAtPos) * 2 + (partner.wins >= partner.losses ? 10 : 2);
+      return { partner, needBonus };
+    })
+    .filter((x): x is { partner: Team; needBonus: number } => Boolean(x))
+    .sort((a, b) => b.needBonus - a.needBonus);
+
+  const offers: NflShopOffer[] = [];
+
+  for (const { partner } of scoredPartners) {
+    if (offers.length >= 3) break;
+    const partnerPicks = draftPicks
+      .filter((pk) => pk.ownerTeamId === partner.id)
+      .sort((a, b) => a.year - b.year || a.round - b.round);
+
+    if (partnerPicks.length === 0) continue;
+
+    // Build best pick package close to targetVal
+    const chosenPicks: DraftPick[] = [];
+    let offerVal = 0;
+
+    for (const pk of partnerPicks) {
+      if (chosenPicks.length >= 2) break;
+      const pv = getPickTradeValue(pk, teams, upcomingDraftYear);
+      if (offerVal === 0 && pv <= targetVal * 1.25) {
+        chosenPicks.push(pk);
+        offerVal += pv;
+      } else if (offerVal > 0 && offerVal < targetVal * 0.92 && offerVal + pv <= targetVal * 1.25) {
+        chosenPicks.push(pk);
+        offerVal += pv;
+      }
+    }
+
+    // If picks alone aren't enough for a superstar, optionally attach a young starter-level player
+    const chosenPlayers: Player[] = [];
+    if (offerVal < targetVal * 0.85) {
+      const sweet = allPlayers
+        .filter((p) => p.teamId === partner.id && p.id !== player.id && p.ovr >= 74 && p.ovr <= 85 && userPay.capSpace + player.salary >= p.salary)
+        .sort((a, b) => Math.abs(getPlayerTradeValue(a) - (targetVal - offerVal)) - Math.abs(getPlayerTradeValue(b) - (targetVal - offerVal)))[0];
+      if (sweet) {
+        chosenPlayers.push(sweet);
+        offerVal += getPlayerTradeValue(sweet);
+      }
+    }
+
+    if (chosenPicks.length === 0 && chosenPlayers.length === 0) {
+      const fallbackPick = partnerPicks[0];
+      chosenPicks.push(fallbackPick);
+      offerVal = getPickTradeValue(fallbackPick, teams, upcomingDraftYear);
+    }
+
+    const fairnessPct = targetVal > 0 ? Math.min(135, Math.max(70, Math.round((offerVal / targetVal) * 100))) : 100;
+    const parts: string[] = [
+      ...chosenPlayers.map((p) => `${p.position} ${p.name} (${p.ovr} OVR)`),
+      ...chosenPicks.map((pk) => `${pk.year} Rd ${pk.round}`),
+    ];
+
+    offers.push({
+      id: `shop_${partner.id}_${player.id}_${offers.length}`,
+      partnerTeam: partner,
+      partnerPickIds: chosenPicks.map((p) => p.id),
+      partnerPlayerIds: chosenPlayers.map((p) => p.id),
+      summaryLabel: parts.join(' + '),
+      pitch: `${partner.city} (${partner.wins}-${partner.losses}) wants to add ${player.position} ${player.name} (${player.ovr} OVR).`,
+      fairnessPct,
+    });
+  }
+
+  return offers;
+}
+
+export const DEFAULT_NFL_BLACKLIST: NflBlacklistEntry[] = [
+  {
+    id: 'bl_art_schlichter',
+    name: 'Art Schlichter',
+    position: 'QB',
+    reason: 'Banned indefinitely for gambling.',
+  },
+  {
+    id: 'bl_stanley_wilson',
+    name: 'Stanley Wilson',
+    position: 'RB',
+    reason: 'Received a lifetime ban for substance abuse.',
+  },
+  {
+    id: 'bl_earl_ferrell',
+    name: 'Earl Ferrell',
+    position: 'RB',
+    reason: 'Received a lifetime ban for substance abuse before voluntarily retiring.',
+  },
+  {
+    id: 'bl_merle_hapes',
+    name: 'Merle Hapes',
+    position: 'RB',
+    reason: 'Indefinitely suspended in 1946 for taking a bribe to throw the NFL Championship Game.',
+  },
+  {
+    id: 'bl_rae_carruth',
+    name: 'Rae Carruth',
+    position: 'WR',
+    reason: "Indefinitely banned under the league's Violent Crime Policy following his 1999 murder charge and later prison sentence.",
+  },
+  {
+    id: 'bl_colin_kapernick',
+    name: 'Colin Kaepernick',
+    position: 'QB',
+    reason: 'Knelt during the national anthem and teams have refused to sign him.',
+  },
+];
+
+export function normalizeBlacklistName(rawName: string): string {
+  const cleaned = rawName.trim().toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ');
+  if (cleaned === 'colin kapernick') return 'colin kaepernick';
+  return cleaned;
+}
+
+export function findBlacklistEntry(
+  playerName: string,
+  blacklist?: NflBlacklistEntry[]
+): NflBlacklistEntry | undefined {
+  if (!blacklist || blacklist.length === 0) return undefined;
+  const target = normalizeBlacklistName(playerName);
+  return blacklist.find((entry) => normalizeBlacklistName(entry.name) === target);
+}
+
+
+
 
 
 

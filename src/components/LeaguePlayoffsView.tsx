@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, Calendar, CheckCircle2, Newspaper, Play, Shuffle, Trophy } from 'lucide-react';
+import { Award, Calendar, CheckCircle2, Flame, Newspaper, Play, Shuffle, Trophy } from 'lucide-react';
 import { TROPHY_IMAGE_URL } from '../data/nfl2026Teams';
 import {
   ChampionRecord,
@@ -14,6 +14,8 @@ import {
 import {
   computeConferenceSeeds,
   computeLeagueTeamRankings,
+  computeNflPlayersOfWeek,
+  computeNflPowerRankings,
   getTeamRatings,
   selectSeasonAwards,
 } from '../utils/franchiseEngine';
@@ -41,7 +43,7 @@ interface LeaguePlayoffsViewProps {
   onRandomizeSchedule?: () => void;
 }
 
-type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'PLAYOFFS' | 'AWARDS' | 'PRO_BOWL' | 'NEWS';
+type LeagueTab = 'SCHEDULE' | 'STANDINGS' | 'POWER_RANKINGS' | 'PLAYOFFS' | 'AWARDS' | 'PRO_BOWL' | 'NEWS';
 
 export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
   teams,
@@ -95,6 +97,16 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
     });
     return map;
   }, [teams, players, schedule]);
+
+  const powerRankings = useMemo(
+    () => computeNflPowerRankings(teams, players, schedule),
+    [teams, players, schedule]
+  );
+
+  const weeklyStars = useMemo(
+    () => computeNflPlayersOfWeek(teams, players),
+    [teams, players]
+  );
 
   const weekGames = useMemo(
     () => schedule.filter((g) => g.week === selectedWeek),
@@ -161,6 +173,7 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
         {(
           [
             ['PLAYOFFS', 'Playoffs & Super Bowl'],
+            ['POWER_RANKINGS', 'Power Rankings & Weekly Stars'],
             ['AWARDS', `Season Awards (${seasonAwards.length})`],
             ['PRO_BOWL', `Pro Bowl Honors (${proBowlBySeason.length})`],
             ['STANDINGS', `${teams.length}-Team Standings`],
@@ -307,54 +320,128 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
             </div>
           )}
 
-          {/* Projected / Final Playoff Picture */}
+          {/* User Playoff Path Status + Projected 14-Team Picture & In The Hunt Bubble */}
+          {(() => {
+            const userSeed = [...afcSeeds, ...nfcSeeds].find((s) => s.teamId === userTeamId);
+            const userTeamObj = teamMap.get(userTeamId);
+            const userDiff = userTeamObj ? userTeamObj.pf - userTeamObj.pa : 0;
+            return (
+              <div className="rounded-xl bg-[#131A26] border border-white/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-amber-400">
+                    {userTeamObj?.city} {userTeamObj?.name} Postseason Standing
+                  </div>
+                  <div className="text-slate-300 mt-0.5">
+                    {userSeed
+                      ? `Currently holding #${userSeed.seed} Seed (${userSeed.seed === 1 ? 'First-Round Bye & Home Field' : userSeed.isDivisionWinner ? 'Division Title & Wild Card Host' : 'Wild Card Road Berth'})`
+                      : `Outside the Top 7 cutoff (${userTeamObj?.conference ?? 'AFC'}) — chase a Division lead or top 7 Win %`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-4 font-mono-tabular">
+                  <span>
+                    Record:{' '}
+                    <strong className="text-white">
+                      {userTeamObj?.wins ?? 0}-{userTeamObj?.losses ?? 0}
+                      {userTeamObj?.ties ? `-${userTeamObj.ties}` : ''}
+                    </strong>
+                  </span>
+                  <span>
+                    Point Diff:{' '}
+                    <strong className={userDiff >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                      {userDiff >= 0 ? `+${userDiff}` : userDiff}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {(
               [
-                ['AFC Playoff Picture (Top 7)', afcSeeds],
-                ['NFC Playoff Picture (Top 7)', nfcSeeds],
+                ['AFC Playoff Picture (Top 7)', 'AFC', afcSeeds],
+                ['NFC Playoff Picture (Top 7)', 'NFC', nfcSeeds],
               ] as const
-            ).map(([title, seeds]) => (
-              <div key={title} className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
-                <h3 className="font-display font-bold text-xl text-white">{title}</h3>
-                <div className="space-y-2">
-                  {seeds.map((s) => {
-                    const t = teamMap.get(s.teamId)!;
-                    return (
-                      <div
-                        key={s.teamId}
-                        className={`flex items-center justify-between px-3 py-2 rounded-lg border ${
-                          t.id === userTeamId
-                            ? 'bg-amber-500/10 border-amber-400/50'
-                            : 'bg-[#0B0F17] border-white/5'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono-tabular text-xs font-bold text-amber-400 w-5">
-                            #{s.seed}
-                          </span>
-                          <span
-                            className="w-7 h-7 rounded flex items-center justify-center font-display font-bold text-xs text-white"
-                            style={{ backgroundColor: t.primaryColor }}
-                          >
-                            {t.abbr}
-                          </span>
-                          <div>
-                            <div className="text-sm font-medium text-white">
-                              {t.city} {t.name}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {s.seed === 1 ? 'First-Round Bye' : s.isDivisionWinner ? `${t.division} Leader` : 'Wild Card'}
+            ).map(([title, conf, seeds]) => {
+              const seededIds = new Set(seeds.map((s) => s.teamId));
+              const inTheHunt = teams
+                .filter((t) => t.conference === conf && !seededIds.has(t.id))
+                .sort((a, b) => {
+                  const ga = Math.max(1, a.wins + a.losses + a.ties);
+                  const gb = Math.max(1, b.wins + b.losses + b.ties);
+                  const wa = (a.wins + a.ties * 0.5) / ga;
+                  const wb = (b.wins + b.ties * 0.5) / gb;
+                  return wb - wa || b.pf - b.pa - (a.pf - a.pa);
+                })
+                .slice(0, 3);
+              return (
+                <div key={title} className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+                  <h3 className="font-display font-bold text-xl text-white">{title}</h3>
+                  <div className="space-y-2">
+                    {seeds.map((s) => {
+                      const t = teamMap.get(s.teamId)!;
+                      return (
+                        <div
+                          key={s.teamId}
+                          className={`flex items-center justify-between px-3 py-2 rounded-lg border ${
+                            t.id === userTeamId
+                              ? 'bg-amber-500/10 border-amber-400/50'
+                              : 'bg-[#0B0F17] border-white/5'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="font-mono-tabular text-xs font-bold text-amber-400 w-5">
+                              #{s.seed}
+                            </span>
+                            <span
+                              className="w-7 h-7 rounded flex items-center justify-center font-display font-bold text-xs text-white"
+                              style={{ backgroundColor: t.primaryColor }}
+                            >
+                              {t.abbr}
+                            </span>
+                            <div>
+                              <div className="text-sm font-medium text-white">
+                                {t.city} {t.name}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {s.seed === 1 ? 'First-Round Bye' : s.isDivisionWinner ? `${t.division} Leader` : 'Wild Card'}
+                              </div>
                             </div>
                           </div>
+                          <span className="font-mono-tabular text-sm font-semibold text-white">{s.recordLabel}</span>
                         </div>
-                        <span className="font-mono-tabular text-sm font-semibold text-white">{s.recordLabel}</span>
+                      );
+                    })}
+                  </div>
+                  {inTheHunt.length > 0 && (
+                    <div className="pt-3 border-t border-white/10 space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        In The Hunt (Bubble #8–#10)
                       </div>
-                    );
-                  })}
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        {inTheHunt.map((ht, idx) => (
+                          <div
+                            key={ht.id}
+                            className={`rounded-lg px-2.5 py-1.5 border flex items-center justify-between ${
+                              ht.id === userTeamId
+                                ? 'bg-amber-500/10 border-amber-400/45 text-white'
+                                : 'bg-[#0B0F17] border-white/5 text-slate-300'
+                            }`}
+                          >
+                            <span className="font-semibold">
+                              #{8 + idx} {ht.abbr}
+                            </span>
+                            <span className="font-mono-tabular text-slate-400">
+                              {ht.wins}-{ht.losses}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -838,6 +925,142 @@ export const LeaguePlayoffsView: React.FC<LeaguePlayoffsViewProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* NFL POWER RANKINGS & PLAYERS OF THE WEEK */}
+      {tab === 'POWER_RANKINGS' && (
+        <div className="space-y-6">
+          <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h2 className="font-display font-bold text-2xl text-white">
+                    AFC &amp; NFC Players of the Week ({weekLabel(currentWeek)})
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Live conference leaders ranked by season production, efficiency, and team wins.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {weeklyStars.map((st) => (
+                <div
+                  key={`${st.conference}_${st.side}`}
+                  className="rounded-lg bg-[#0B0F17] border border-white/10 p-4 space-y-1.5"
+                >
+                  <div className="text-[11px] font-mono-tabular font-bold text-amber-400 uppercase tracking-wider">
+                    {st.conference} {st.side === 'OFFENSE' ? 'Offensive' : 'Defensive'} POTW
+                  </div>
+                  <div className="font-display font-bold text-xl text-white leading-tight">
+                    #{st.player.jersey} {st.player.name}
+                  </div>
+                  <div className="text-xs text-slate-300">
+                    {st.team.city} {st.team.name} · {st.player.position} ({st.player.ovr} OVR)
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-emerald-400 pt-1 border-t border-white/5">
+                    {st.statLine}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display font-bold text-2xl text-white">
+                  Official {seasonYear} NFL Power Rankings (All {teams.length} Clubs)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Composite ranking combining roster OVR, win percentage, and net point differential.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="border-b border-white/10 text-xs text-slate-400">
+                    <th className="text-left py-2.5 px-3">RK</th>
+                    <th className="text-left py-2.5 px-3">Franchise</th>
+                    <th className="text-center py-2.5 px-3">Conf</th>
+                    <th className="text-center py-2.5 px-3">Record</th>
+                    <th className="text-center py-2.5 px-3">OVR</th>
+                    <th className="text-center py-2.5 px-3">OFF / DEF</th>
+                    <th className="text-right py-2.5 px-3">PD</th>
+                    <th className="text-right py-2.5 px-3">Score</th>
+                    <th className="text-right py-2.5 px-3">Contender Tier</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {powerRankings.map((entry) => {
+                    const isUser = entry.team.id === userTeamId;
+                    return (
+                      <tr
+                        key={entry.team.id}
+                        className={`border-b border-white/5 ${
+                          isUser ? 'bg-amber-500/10' : 'hover:bg-white/[0.02]'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-mono-tabular font-bold text-amber-400">
+                          #{entry.rank}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-white">
+                          {entry.team.city} {entry.team.name}
+                          {isUser && <span className="ml-2 text-xs text-amber-400">(You)</span>}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-xs text-slate-300">
+                          {entry.team.conference} {entry.team.division}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono-tabular text-white">
+                          {entry.team.wins}-{entry.team.losses}{entry.team.ties ? `-${entry.team.ties}` : ''}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono-tabular font-bold text-sky-300">
+                          {entry.ovr}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono-tabular text-xs text-slate-300">
+                          #{entry.offRank} / #{entry.defRank}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-mono-tabular font-semibold ${
+                            entry.pointDiff > 0
+                              ? 'text-emerald-400'
+                              : entry.pointDiff < 0
+                                ? 'text-red-400'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {entry.pointDiff > 0 ? `+${entry.pointDiff}` : entry.pointDiff}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono-tabular text-white">
+                          {entry.powerScore.toFixed(1)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-xs">
+                          <span
+                            className={
+                              entry.tierLabel === 'Super Bowl Contender'
+                                ? 'text-emerald-400 font-semibold'
+                                : entry.tierLabel === 'Playoff Mix'
+                                  ? 'text-amber-300 font-medium'
+                                  : entry.tierLabel === 'In The Hunt'
+                                    ? 'text-sky-300'
+                                    : 'text-slate-400'
+                            }
+                          >
+                            {entry.tierLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
     </div>

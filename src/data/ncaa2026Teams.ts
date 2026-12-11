@@ -452,6 +452,7 @@ function emptyCollegeStats(): PlayerSeasonStats {
     defInt: 0,
     fgMade: 0,
     fgAtt: 0,
+    fumbles: 0,
   };
 }
 

@@ -188,7 +188,7 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
       awayTotals: sumTeam(awayEntries),
       homeTotals: sumTeam(homeEntries),
       passers: visiblePool
-        .filter((e) => e.passYds > 0 || e.passTD > 0 || e.intThrown > 0)
+        .filter((e) => e.passYds > 0 || (e.attempts ?? 0) > 0 || e.passTD > 0 || e.intThrown > 0)
         .sort((a, b) => b.passYds - a.passYds),
       rushers: visiblePool
         .filter((e) => e.rushYds !== 0 || e.rushTD > 0)
@@ -210,7 +210,7 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
       if (leaderTeamFilter !== 'ALL' && p.teamId !== leaderTeamFilter) return false;
       if (q && !p.name.toLowerCase().includes(q)) return false;
 
-      if (leaderCat === 'PASSING') return p.stats.passYards > 0 || p.stats.passTD > 0;
+      if (leaderCat === 'PASSING') return p.stats.passYards > 0 || p.stats.attempts > 0 || p.stats.passTD > 0;
       if (leaderCat === 'RUSHING') return p.stats.rushYards > 0 || p.stats.rushTD > 0;
       if (leaderCat === 'RECEIVING') return p.stats.receptions > 0 || p.stats.recYards > 0;
       if (leaderCat === 'DEFENSE') return p.stats.tackles > 0 || p.stats.sacks > 0 || p.stats.defInt > 0;
@@ -735,6 +735,7 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
                               <thead>
                                 <tr className="border-b border-white/10 text-slate-400">
                                   <th className="text-left py-1.5 font-semibold">Passing</th>
+                                  <th className="text-right py-1.5 px-2 font-mono-tabular">C/ATT</th>
                                   <th className="text-right py-1.5 px-2 font-mono-tabular">YDS</th>
                                   <th className="text-right py-1.5 px-2 font-mono-tabular">TD</th>
                                   <th className="text-right py-1.5 pl-2 font-mono-tabular">INT</th>
@@ -748,6 +749,9 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
                                       <span className="text-slate-500 text-[11px]">
                                         · {p.side === 'AWAY' ? selAway.abbr : selHome.abbr}
                                       </span>
+                                    </td>
+                                    <td className="text-right py-1.5 px-2 font-mono-tabular tabular-nums text-slate-300">
+                                      {p.completions ?? 0}/{p.attempts ?? 0}
                                     </td>
                                     <td className="text-right py-1.5 px-2 font-mono-tabular tabular-nums text-white font-semibold">
                                       {p.passYds}
@@ -953,6 +957,8 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
                   <th className="text-right py-2 px-2 font-mono-tabular">GP</th>
                   {leaderCat === 'PASSING' && (
                     <>
+                      <th className="text-right py-2 px-2 font-mono-tabular">C/ATT</th>
+                      <th className="text-right py-2 px-2 font-mono-tabular">CMP%</th>
                       <th className="text-right py-2 px-2 font-mono-tabular">PASS YDS</th>
                       <th className="text-right py-2 px-2 font-mono-tabular">YPG</th>
                       <th className="text-right py-2 px-2 font-mono-tabular">TD</th>
@@ -1009,6 +1015,14 @@ export const GameStatsView: React.FC<GameStatsViewProps> = ({
                       </td>
                       {leaderCat === 'PASSING' && (
                         <>
+                          <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-slate-300">
+                            {p.stats.completions}/{p.stats.attempts}
+                          </td>
+                          <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-sky-300">
+                            {p.stats.attempts > 0
+                              ? `${((p.stats.completions / p.stats.attempts) * 100).toFixed(1)}%`
+                              : '0.0%'}
+                          </td>
                           <td className="text-right py-2 px-2 font-mono-tabular tabular-nums text-white font-bold">
                             {p.stats.passYards.toLocaleString()}
                           </td>

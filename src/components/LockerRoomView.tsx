@@ -17,21 +17,31 @@ import {
 import {
   Coach,
   CoachRole,
+  LeagueMode,
+  LeaguePhase,
   LiveGameBoxEntry,
   Player,
   ScheduledGame,
   Team,
 } from '../types/nfl';
-import { COACH_ROLE_META, getCoachByRole, getTeamRatings } from '../utils/franchiseEngine';
+import { COACH_ROLE_META, getCoachByRole, getTeamRatings, isPlayerUnavailable } from '../utils/franchiseEngine';
 
 export type LockerRoomSubTab = 'COACH_MEETINGS' | 'AFTER_GAME';
 
 export interface LockerRoomDirectivePayload {
   actionKey: string;
+  scopeKey: string;
   role: CoachRole;
   title: string;
-  effectType: 'MORALE_AWR' | 'OFFENSE_SKILL' | 'DEFENSE_STOP' | 'CAP_SCOUT' | 'SPECIAL_TEAMS';
+  effectType:
+    | 'MORALE_AWR'
+    | 'OFFENSE_SKILL'
+    | 'DEFENSE_STOP'
+    | 'DEFENSE_IMPROVE'
+    | 'CAP_SCOUT'
+    | 'SPECIAL_TEAMS';
   summary: string;
+  gameId?: string;
 }
 
 export interface PostGameSpeechPayload {
@@ -44,6 +54,8 @@ export interface PostGameSpeechPayload {
 }
 
 interface LockerRoomViewProps {
+  leagueMode?: LeagueMode;
+  leaguePhase?: LeaguePhase;
   userTeam: Team;
   teams: Team[];
   players: Player[];
@@ -405,6 +417,8 @@ const TacticalWhiteboardGraphic: React.FC<{
 };
 
 export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
+  leagueMode = 'NFL',
+  leaguePhase = 'REGULAR_SEASON',
   userTeam,
   teams,
   players,
@@ -419,14 +433,21 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
   onDeliverPostGameSpeech,
   onGoToGameDay,
 }) => {
+  const isNcaa = leagueMode === 'NCAA';
   const [subTab, setSubTab] = useState<LockerRoomSubTab>(initialSubTab);
   const [selectedRole, setSelectedRole] = useState<CoachRole>('HC');
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [imgErrorMap, setImgErrorMap] = useState<Record<string, boolean>>({});
+  const [recentChoiceBanner, setRecentChoiceBanner] = useState<string | null>(null);
+
+  const scopeKey = `${leagueMode}_${leaguePhase}_${seasonYear}_w${currentWeek}`;
 
   const teamRatings = useMemo(() => getTeamRatings(userTeam, players), [userTeam, players]);
   const teamPlayers = useMemo(
-    () => players.filter((p) => p.teamId === userTeam.id).sort((a, b) => b.ovr - a.ovr),
+    () =>
+      players
+        .filter((p) => p.teamId === userTeam.id && !isPlayerUnavailable(p))
+        .sort((a, b) => b.ovr - a.ovr),
     [players, userTeam.id]
   );
 
@@ -437,7 +458,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
     return teams.find((t) => t.id === oppId) ?? null;
   }, [userNextGame, teams, userTeam.id]);
 
-  // Latest completed user game (Regular Season, Playoffs, or Preseason)
+  // Latest completed user game (Regular Season, Playoffs, or Preseason/Spring)
   const latestUserGame = useMemo(() => {
     const playedReg = schedule
       .filter((g) => g.played && (g.homeTeamId === userTeam.id || g.awayTeamId === userTeam.id))
@@ -448,6 +469,21 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
       .sort((a, b) => b.week - a.week);
     return playedPre[0] ?? null;
   }, [schedule, preseasonSchedule, userTeam.id]);
+
+  const latestDefensePointsAllowed = useMemo(() => {
+    if (!latestUserGame) return 0;
+    const isHome = latestUserGame.homeTeamId === userTeam.id;
+    return (isHome ? latestUserGame.awayScore : latestUserGame.homeScore) ?? 0;
+  }, [latestUserGame, userTeam.id]);
+
+  const latestDefenseOpponent = useMemo(() => {
+    if (!latestUserGame) return null;
+    const oppId =
+      latestUserGame.homeTeamId === userTeam.id ? latestUserGame.awayTeamId : latestUserGame.homeTeamId;
+    return teams.find((t) => t.id === oppId) ?? null;
+  }, [latestUserGame, teams, userTeam.id]);
+
+  const defenseGaveUp30Plus = Boolean(latestUserGame && latestDefensePointsAllowed >= 30);
 
   // Top 5 Locker Stalls (QB, RB, WR, Best Defender, Top Rookie / Injured Watch)
   const lockerStallPlayers = useMemo(() => {
@@ -485,9 +521,24 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
   const wrStarter = teamPlayers.find((p) => p.position === 'WR') ?? teamPlayers[2];
   const defAnchor =
     teamPlayers.find((p) => ['DL', 'LB', 'CB', 'S'].includes(p.position)) ?? teamPlayers[3];
-  const injuredList = teamPlayers.filter((p) => (p.injuryWeeks ?? 0) > 0 || p.onInjuredReserve);
+  const allTeamPlayersCount = players.filter((p) => p.teamId === userTeam.id && p.recruitStatus !== 'INCOMING_COMMIT').length;
+  const injuredList = players.filter(
+    (p) => p.teamId === userTeam.id && ((p.injuryWeeks ?? 0) > 0 || p.onInjuredReserve)
+  );
 
-  const coachDialogue = useMemo(() => {
+  const coachDialogue = useMemo<{
+    topic: string;
+    quote: string;
+    directives: {
+      actionKey: string;
+      role: CoachRole;
+      title: string;
+      effectType: LockerRoomDirectivePayload['effectType'];
+      detail: string;
+      urgent: boolean;
+      gameId?: string;
+    }[];
+  }>(() => {
     const oppName = nextOpponent ? `${nextOpponent.city} ${nextOpponent.name}` : 'our upcoming slate';
     const record = `${userTeam.wins}-${userTeam.losses}${userTeam.ties ? `-${userTeam.ties}` : ''}`;
 
@@ -497,134 +548,195 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
           topic: `Team Culture & Matchup Plan vs ${oppName}`,
           quote:
             injuredList.length > 0
-              ? `We sit at ${record} with ${injuredList.length} player${injuredList.length > 1 ? 's' : ''} on the medical board. Nobody flinches — let's lock in our locker room standards and sharpen situational awareness before facing ${oppName}.`
-              : `Health is strong at ${record}, and the locker room is dialed in. Tell me where you want to set our emphasis for ${oppName}: discipline, physicality, or explosive tempo.`,
+              ? `We sit at ${record} with ${injuredList.length} player${injuredList.length > 1 ? 's' : ''} on the medical board. Nobody flinches — choose our locker room emphasis before facing ${oppName}.`
+              : `Health is strong at ${record}, and the locker room is dialed in. Choose how you want to set our emphasis for ${oppName}: discipline, tempo, or physicality.`,
           directives: [
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_HC_RALLY`,
+              actionKey: `dir_${scopeKey}_HC_RALLY`,
               role: 'HC' as CoachRole,
               title: 'Hold Players-Only Standards Meeting',
               effectType: 'MORALE_AWR' as const,
-              detail: '+1 Awareness to top 3 captains & +2% Fan Interest',
+              detail: '+1 Awareness to top captains & +2% Fan Interest',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_HC_TEMPO`,
+              actionKey: `dir_${scopeKey}_HC_TEMPO`,
               role: 'HC' as CoachRole,
               title: 'Install Up-Tempo Two-Minute Drill',
               effectType: 'OFFENSE_SKILL' as const,
-              detail: '+1 Speed / Route crispness for skill starters',
+              detail: '+1 Passing / Route polish for offensive starters',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_HC_TRENCH`,
+              actionKey: `dir_${scopeKey}_HC_TRENCH`,
               role: 'HC' as CoachRole,
               title: 'Demand Physical Four-Quarter Finish',
               effectType: 'DEFENSE_STOP' as const,
               detail: '+1 Tackle / Pursuit boost for front-seven starters',
+              urgent: false,
             },
           ],
         };
       case 'OC':
         return {
           topic: `Offensive Gameplan (${activeCoach.scheme})`,
-          quote: `${qbStarter?.name ?? 'Our QB'} and ${wrStarter?.name ?? 'our receivers'} can attack ${oppName} on the perimeter, or we can lean on ${rbStarter?.name ?? 'our backfield'} to control the clock. What's the call?`,
+          quote: `${qbStarter?.name ?? 'Our QB'} and ${wrStarter?.name ?? 'our receivers'} can attack ${oppName} on the perimeter, or we can lean on ${rbStarter?.name ?? 'our backfield'} to control the clock. Pick the offensive option:`,
           directives: [
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_OC_DEEP`,
+              actionKey: `dir_${scopeKey}_OC_DEEP`,
               role: 'OC' as CoachRole,
               title: 'Dial Up Deep Vertical Play-Action',
               effectType: 'OFFENSE_SKILL' as const,
-              detail: '+1 Catching & Deep Route polish for WR1/TE',
+              detail: '+1 Catching & Throw Accuracy for top skill starters',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_OC_RUN`,
+              actionKey: `dir_${scopeKey}_OC_RUN`,
               role: 'OC' as CoachRole,
               title: 'Commit to Gap & Zone Rushing Identity',
               effectType: 'MORALE_AWR' as const,
-              detail: '+1 Strength/Awareness along OL & RB1',
+              detail: '+1 Awareness across offensive starters & +2% Fan Interest',
+              urgent: false,
+            },
+            {
+              actionKey: `dir_${scopeKey}_OC_BALANCED`,
+              role: 'OC' as CoachRole,
+              title: 'Expand Motion & Red-Zone Playbook',
+              effectType: 'OFFENSE_SKILL' as const,
+              detail: '+1 Awareness & Situational Execution for QB/WR/TE',
+              urgent: false,
             },
           ],
         };
-      case 'DC':
+      case 'DC': {
+        const baseDirectives = [
+          {
+            actionKey: `dir_${scopeKey}_DC_BLITZ`,
+            role: 'DC' as CoachRole,
+            title: 'Unleash Double-A & Nickel Pressure',
+            effectType: 'DEFENSE_STOP' as const,
+            detail: '+1 Tackle & Blitz timing boost for LB & DL anchors',
+            urgent: false,
+          },
+          {
+            actionKey: `dir_${scopeKey}_DC_SHELL`,
+            role: 'DC' as CoachRole,
+            title: 'Lock Down Two-High Cover 4 Matchups',
+            effectType: 'MORALE_AWR' as const,
+            detail: '+1 Awareness for starting Cornerbacks & Safeties',
+            urgent: false,
+          },
+          {
+            actionKey: `dir_${scopeKey}_DC_RUNWALL`,
+            role: 'DC' as CoachRole,
+            title: 'Tighten Gap Discipline & Edge Set',
+            effectType: 'DEFENSE_STOP' as const,
+            detail: '+1 Tackle / Run-Stop discipline across defensive starters',
+            urgent: false,
+          },
+        ];
+
+        const emergencyDirective = defenseGaveUp30Plus && latestUserGame
+          ? [
+              {
+                actionKey: `dir_${scopeKey}_DC_IMPROVE_DEF_${latestUserGame.id}`,
+                role: 'DC' as CoachRole,
+                title: `Improve Defense (${latestDefensePointsAllowed} Pts Allowed Overhaul)`,
+                effectType: 'DEFENSE_IMPROVE' as const,
+                detail:
+                  '+2 OVR, +2 Tackle & +2 Awareness to top 5 defensive starters, +1 DC OVR & lock in No-Fly Zone defense',
+                urgent: true,
+                gameId: latestUserGame.id,
+              },
+            ]
+          : [];
+
         return {
-          topic: `Defensive Shell & Blitz Disguise (${activeCoach.scheme})`,
-          quote: `${defAnchor?.name ?? 'Our defense'} is ready to set the edge against ${oppName}. Should we bring simulated A-gap pressure early or stay disciplined in a two-high shell to eliminate explosive plays?`,
-          directives: [
-            {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_DC_BLITZ`,
-              role: 'DC' as CoachRole,
-              title: 'Unleash Double-A & Nickel Pressure',
-              effectType: 'DEFENSE_STOP' as const,
-              detail: '+1 Tackle / Blitz timing boost for LB & DL anchors',
-            },
-            {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_DC_SHELL`,
-              role: 'DC' as CoachRole,
-              title: 'Lock Down Two-High Cover 4 Matchups',
-              effectType: 'MORALE_AWR' as const,
-              detail: '+1 Awareness for starting Cornerbacks & Safeties',
-            },
-          ],
+          topic: defenseGaveUp30Plus
+            ? `Urgent Defensive Review: ${latestDefensePointsAllowed} Pts Allowed vs ${latestDefenseOpponent?.abbr ?? 'OPP'}`
+            : `Defensive Shell & Blitz Disguise (${activeCoach.scheme})`,
+          quote: defenseGaveUp30Plus
+            ? `Giving up ${latestDefensePointsAllowed} points to ${latestDefenseOpponent ? `${latestDefenseOpponent.city} ${latestDefenseOpponent.name}` : 'our last opponent'} is below our standard. Select our emergency defensive improvement package or pick your defensive focus against ${oppName}.`
+            : `${defAnchor?.name ?? 'Our defense'} is ready to set the edge against ${oppName}. Choose whether to bring simulated A-gap pressure early or stay disciplined in a two-high shell.`,
+          directives: [...emergencyDirective, ...baseDirectives],
         };
+      }
       case 'QBC':
         return {
           topic: `Quarterback Room Mechanics & Progression Reads`,
           quote: `In the film room with ${qbStarter?.name ?? 'QB1'}, we're drilling hot-route sight adjustments and pocket climb speed so the ball comes out on rhythm.`,
           directives: [
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_QBC_ACCURACY`,
+              actionKey: `dir_${scopeKey}_QBC_ACCURACY`,
               role: 'QBC' as CoachRole,
               title: 'Run Footwork & Anticipation Throws',
               effectType: 'OFFENSE_SKILL' as const,
               detail: '+1 Throw Accuracy & Pocket Awareness for QB1',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_QBC_BACKUP`,
+              actionKey: `dir_${scopeKey}_QBC_BACKUP`,
               role: 'QBC' as CoachRole,
               title: 'Expand Red-Zone Audible Package',
               effectType: 'MORALE_AWR' as const,
               detail: '+1 Awareness for QB & TE red-zone targets',
+              urgent: false,
             },
           ],
         };
       case 'STC':
         return {
           topic: `Field Position, Kickoff Lanes & 50-Yd FG Precision`,
-          quote: `Hidden yardage decides overtime and one-score games. Our kick team is dialing in 50-yard range kicks and directional return wedges.`,
+          quote: `Hidden yardage decides overtime and one-score games. Pick our special teams emphasis for ${oppName}.`,
           directives: [
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_STC_KICK`,
+              actionKey: `dir_${scopeKey}_STC_KICK`,
               role: 'STC' as CoachRole,
               title: 'Pressure-Kick Clutch 50-Yd Field Goals',
               effectType: 'SPECIAL_TEAMS' as const,
               detail: '+2 Awareness / Clutch Rating for Kicker & Returners',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_STC_WEDGE`,
+              actionKey: `dir_${scopeKey}_STC_WEDGE`,
               role: 'STC' as CoachRole,
               title: 'Sharpen Kickoff Return Wedge Blocks',
               effectType: 'MORALE_AWR' as const,
-              detail: '+1 Speed / Return discipline boost',
+              detail: '+1 Awareness & Return discipline boost',
+              urgent: false,
             },
           ],
         };
       case 'GM':
         return {
-          topic: `Front Office Roster Health & Cap Outlook ($${capSpace.toFixed(1)}M Free)`,
-          quote: `We carry $${capSpace.toFixed(1)}M under the $301.2M cap and ${injuredList.length} medical report items. Keep our locker room chemistry steady and evaluate depth before the next kickoff.`,
+          topic: isNcaa
+            ? `Program Depth & Recruiting Readiness (${allTeamPlayersCount}/85 Scholarships)`
+            : `Front Office Roster Health & Cap Outlook ($${capSpace.toFixed(1)}M Free)`,
+          quote: isNcaa
+            ? `We currently have ${allTeamPlayersCount} active scholarship athletes and ${injuredList.length} on the medical report. Choose how you want the front office to support the staff this week.`
+            : `We carry $${capSpace.toFixed(1)}M under the $301.2M cap and ${injuredList.length} medical report items. Choose our front office priority before kickoff.`,
           directives: [
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_GM_WORKOUT`,
+              actionKey: `dir_${scopeKey}_GM_WORKOUT`,
               role: 'GM' as CoachRole,
-              title: 'Authorize Extra Scouting & Facility Prep',
+              title: isNcaa
+                ? 'Authorize Extra Prospect Scouting & Campus Prep'
+                : 'Authorize Extra Scouting & Facility Prep',
               effectType: 'CAP_SCOUT' as const,
-              detail: '+2 Private Scouting Workouts & +$3M Gate Momentum',
+              detail: isNcaa
+                ? '+2 Recruiting Evaluation Points & +$3M Athletic Dept Boost'
+                : '+2 Private Scouting Workouts & +$3M Gate Momentum',
+              urgent: false,
             },
             {
-              actionKey: `dir_${seasonYear}_w${currentWeek}_GM_CULTURE`,
+              actionKey: `dir_${scopeKey}_GM_CULTURE`,
               role: 'GM' as CoachRole,
-              title: 'Issue Locker Room Contract Extension Assurance',
+              title: isNcaa
+                ? 'Host Alumni & Booster Locker Room Rally'
+                : 'Issue Locker Room Contract Extension Assurance',
               effectType: 'MORALE_AWR' as const,
               detail: '+2% Fan Interest & Locker Room Stability',
+              urgent: false,
             },
           ],
         };
@@ -641,12 +753,22 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
     wrStarter,
     rbStarter,
     defAnchor,
-    seasonYear,
-    currentWeek,
+    scopeKey,
     capSpace,
+    isNcaa,
+    allTeamPlayersCount,
+    defenseGaveUp30Plus,
+    latestUserGame,
+    latestDefensePointsAllowed,
+    latestDefenseOpponent,
   ]);
 
-  const activeDirectiveApplied = coachDialogue.directives.find((d) => completedActions[d.actionKey]);
+  const roleActiveKey = `dir_active_${scopeKey}_${selectedRole}`;
+  const activeDirectiveKey = completedActions[roleActiveKey];
+  const activeDirectiveApplied =
+    coachDialogue.directives.find(
+      (d) => d.actionKey === activeDirectiveKey || Boolean(completedActions[d.actionKey])
+    ) ?? null;
 
   // Post-Game computed details
   const postGameMeta = useMemo(() => {
@@ -812,23 +934,34 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
             {COACH_ROLES.map((role) => {
               const c = getCoachByRole(userTeam, role);
               const active = selectedRole === role;
+              const roleDone = Boolean(completedActions[`dir_active_${scopeKey}_${role}`]);
+              const showDcAlert = role === 'DC' && defenseGaveUp30Plus;
               return (
                 <button
                   key={role}
-                  onClick={() => setSelectedRole(role)}
+                  type="button"
+                  onClick={() => {
+                    setSelectedRole(role);
+                    setRecentChoiceBanner(null);
+                  }}
                   className={`rounded-xl border p-3 text-left flex items-center gap-3 transition-colors ${
                     active
                       ? 'bg-[#1A2436] border-amber-400'
-                      : 'bg-[#131A26] border-white/10 hover:border-white/25'
+                      : showDcAlert
+                        ? 'bg-[#211319] border-rose-500/60 hover:border-rose-400'
+                        : 'bg-[#131A26] border-white/10 hover:border-white/25'
                   }`}
                 >
                   <CoachSidelinePortrait coach={c} team={userTeam} size="sm" />
                   <div className="min-w-0">
-                    <div className="text-[10px] font-mono-tabular font-bold text-amber-400 uppercase">
-                      {role} · {c.ovr} OVR
+                    <div className="text-[10px] font-mono-tabular font-bold text-amber-400 uppercase flex items-center gap-1.5">
+                      <span>{role} · {c.ovr} OVR</span>
+                      {roleDone && <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />}
                     </div>
                     <div className="font-semibold text-xs text-white truncate">{c.name}</div>
-                    <div className="text-[10px] text-slate-400 truncate">{c.scheme}</div>
+                    <div className={`text-[10px] truncate ${showDcAlert ? 'text-rose-400 font-semibold' : 'text-slate-400'}`}>
+                      {showDcAlert ? `${latestDefensePointsAllowed} Pts Allowed · Fix` : c.scheme}
+                    </div>
                   </div>
                 </button>
               );
@@ -841,7 +974,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
             <div className="lg:col-span-7 relative min-h-[410px] flex flex-col justify-between">
               {/* Background Photographic Layer with CSS Gradient Fallback */}
               <div
-                className="absolute inset-0"
+                className="absolute inset-0 pointer-events-none"
                 style={{
                   background: `radial-gradient(circle at 30% 25%, ${userTeam.primaryColor}33, #090D14 78%)`,
                 }}
@@ -849,7 +982,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                 {!imgErrorMap['coach_meeting'] && (
                   <img
                     src={LOCKER_ROOM_COACH_MEETING_IMAGE}
-                    alt="NFL Coaches discussing locker room gameplan over tactical board"
+                    alt="Coaches discussing locker room gameplan over tactical board"
                     referrerPolicy="no-referrer"
                     onError={() => markImgErr('coach_meeting')}
                     className="w-full h-full object-cover opacity-45"
@@ -892,7 +1025,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
               {/* Bottom Speech Bubble & Interactive Locker Room Directives */}
               <div className="relative z-10 p-5 sm:p-6 pt-2 space-y-4">
                 <div className="rounded-xl bg-[#0A101A]/90 border border-white/15 p-4 space-y-1.5">
-                  <div className="text-[11px] font-mono-tabular font-bold text-amber-400 uppercase">
+                  <div className={`text-[11px] font-mono-tabular font-bold uppercase ${selectedRole === 'DC' && defenseGaveUp30Plus ? 'text-rose-400' : 'text-amber-400'}`}>
                     {coachDialogue.topic}
                   </div>
                   <p className="text-sm text-slate-100 leading-relaxed">
@@ -900,45 +1033,81 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-slate-300 flex items-center justify-between">
-                    <span>Select Locker Room Coaching Directive (Week {currentWeek})</span>
+                <div className="space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <span>Choose {roleMeta.shortLabel} Coaching Option (Week {currentWeek})</span>
                     {activeDirectiveApplied && (
                       <span className="text-emerald-400 font-mono-tabular text-[11px]">
-                        Confirmed: {activeDirectiveApplied.title}
+                        Selected: {activeDirectiveApplied.title}
                       </span>
                     )}
                   </div>
+                  {recentChoiceBanner && (
+                    <div className="rounded-lg bg-emerald-950/60 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{recentChoiceBanner}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {coachDialogue.directives.map((dir) => {
-                      const doneLabel = completedActions[dir.actionKey];
-                      const anyForRoleDone = Boolean(activeDirectiveApplied);
+                      const isChosen =
+                        activeDirectiveKey === dir.actionKey ||
+                        Boolean(completedActions[dir.actionKey]);
+                      const isUrgent = Boolean(dir.urgent);
+                      const emergencyFixed = Boolean(
+                        dir.effectType === 'DEFENSE_IMPROVE' &&
+                          dir.gameId &&
+                          completedActions[`dir_def_fix_${dir.gameId}`]
+                      );
                       return (
                         <button
                           key={dir.actionKey}
-                          disabled={anyForRoleDone}
-                          onClick={() =>
+                          type="button"
+                          onClick={() => {
                             onExecuteDirective({
                               actionKey: dir.actionKey,
+                              scopeKey,
                               role: dir.role,
                               title: dir.title,
                               effectType: dir.effectType,
                               summary: `${activeCoach.name} (${dir.role}): ${dir.title} — ${dir.detail}`,
-                            })
-                          }
-                          className={`rounded-lg border p-3 text-left transition-colors ${
-                            doneLabel
-                              ? 'bg-emerald-950/60 border-emerald-400/60 text-emerald-200'
-                              : anyForRoleDone
-                                ? 'bg-[#0B0F17]/70 border-white/5 text-slate-500 cursor-not-allowed'
-                                : 'bg-[#0B0F17]/90 border-white/15 hover:border-amber-400 text-white'
+                              gameId: dir.gameId,
+                            });
+                            setRecentChoiceBanner(
+                              dir.effectType === 'DEFENSE_IMPROVE'
+                                ? `Defensive Overhaul Activated with DC ${activeCoach.name}: Defense & No-Fly Zone upgraded!`
+                                : `${roleMeta.title} option selected: ${dir.title}`
+                            );
+                          }}
+                          className={`rounded-lg border p-3 text-left transition-colors cursor-pointer ${
+                            isUrgent && !isChosen
+                              ? 'sm:col-span-2 bg-rose-950/55 border-rose-400/75 hover:border-rose-300 text-white'
+                              : isUrgent && isChosen
+                                ? 'sm:col-span-2 bg-emerald-950/70 border-emerald-400 text-emerald-100'
+                                : isChosen
+                                  ? 'bg-emerald-950/65 border-emerald-400/75 text-emerald-100'
+                                  : 'bg-[#0B0F17]/90 border-white/15 hover:border-amber-400 text-white'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-xs">{dir.title}</span>
-                            {doneLabel && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+                            <span className="font-semibold text-xs">
+                              {dir.title}
+                            </span>
+                            {isChosen ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold text-emerald-400 shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                CHOSEN
+                              </span>
+                            ) : (
+                              <span className={`text-[10px] font-mono-tabular font-semibold shrink-0 ${isUrgent ? 'text-rose-300' : 'text-amber-400'}`}>
+                                {isUrgent ? 'IMPROVE DEFENSE →' : 'CHOOSE →'}
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[11px] text-amber-400/90 mt-1">{dir.detail}</div>
+                          <div className={`text-[11px] mt-1 ${isUrgent && !isChosen ? 'text-rose-200' : 'text-amber-400/90'}`}>
+                            {dir.detail}
+                            {emergencyFixed && ' (Defense Boost Applied)'}
+                          </div>
                         </button>
                       );
                     })}
@@ -1190,11 +1359,10 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         {postGameSpeechOptions.map((opt) => {
                           const delivered = completedActions[postGameMeta.speechKey] === opt.title;
-                          const anyDelivered = Boolean(completedActions[postGameMeta.speechKey]);
                           return (
                             <button
                               key={opt.id}
-                              disabled={anyDelivered}
+                              type="button"
                               onClick={() =>
                                 onDeliverPostGameSpeech({
                                   actionKey: postGameMeta.speechKey,
@@ -1205,15 +1373,16 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                                   mvpName: postGameMeta.mvpDisplay,
                                 })
                               }
-                              className={`rounded-lg border p-3 text-left transition-colors ${
+                              className={`rounded-lg border p-3 text-left transition-colors cursor-pointer ${
                                 delivered
                                   ? 'bg-emerald-950/65 border-emerald-400 text-emerald-200'
-                                  : anyDelivered
-                                    ? 'bg-[#0B0F17]/70 border-white/5 text-slate-500 cursor-not-allowed'
-                                    : 'bg-[#0B0F17]/90 border-white/15 hover:border-amber-400 text-white'
+                                  : 'bg-[#0B0F17]/90 border-white/15 hover:border-amber-400 text-white'
                               }`}
                             >
-                              <div className="font-semibold text-xs">{opt.title}</div>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-semibold text-xs">{opt.title}</span>
+                                {delivered && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                              </div>
                               <div className="text-[11px] text-amber-400/90 mt-1">
                                 {opt.fanDelta > 0
                                   ? `+${opt.fanDelta}% Fan Interest · Team Chemistry`

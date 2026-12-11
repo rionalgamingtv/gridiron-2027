@@ -5,8 +5,10 @@ import {
   CheckCircle2,
   Coins,
   FastForward,
+  Flame,
   GraduationCap,
   Lock,
+  MapPin,
   Play,
   RefreshCw,
   Shield,
@@ -37,6 +39,13 @@ import {
   Team,
 } from '../types/nfl';
 import { getTeamRatings } from '../utils/franchiseEngine';
+import {
+  computeHeismanWatch,
+  computeNcaaRecruitingClassRankings,
+  computeTeamPositionNeeds,
+  projectCfp12Seeds,
+  resolveRivalryGames,
+} from '../utils/ncaaEngine';
 
 /* ============================================================================
  * 1. NCAA RANKINGS, CONFERENCE STANDINGS, LOCKED SCHEDULE & 12-TEAM CFP BOWLS
@@ -53,13 +62,14 @@ interface NcaaRankingsBowlsViewProps {
   champions: ChampionRecord[];
   allAmericaBySeason: ProBowlSeasonRecord[];
   seasonAwards: SeasonAwardsRecord[];
-  initialTab?: 'CFP_BOWLS' | 'POLL' | 'CONFERENCES' | 'SCHEDULE' | 'AWARDS';
+  initialTab?: 'CFP_BOWLS' | 'POLL' | 'CONFERENCES' | 'SCHEDULE' | 'HEISMAN_RIVALRIES' | 'AWARDS';
   pausedGame?: SavedLiveGameState | null;
   onPlayGame: (game: ScheduledGame) => void;
   onSimGame: (game: ScheduledGame) => void;
   onAdvanceWeek: () => void;
   onRandomizeOocSchedule: () => void;
   onStartNextNcaaSeason: () => void;
+  onHostCollegeGameday?: () => void;
 }
 
 export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
@@ -80,8 +90,9 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
   onAdvanceWeek,
   onRandomizeOocSchedule,
   onStartNextNcaaSeason,
+  onHostCollegeGameday,
 }) => {
-  const [subTab, setSubTab] = useState<'CFP_BOWLS' | 'POLL' | 'CONFERENCES' | 'SCHEDULE' | 'AWARDS'>(
+  const [subTab, setSubTab] = useState<'CFP_BOWLS' | 'POLL' | 'CONFERENCES' | 'SCHEDULE' | 'HEISMAN_RIVALRIES' | 'AWARDS'>(
     initialTab
   );
   const [showAll134, setShowAll134] = useState(false);
@@ -91,6 +102,26 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
   const [selectedAwardYear, setSelectedAwardYear] = useState<number>(
     seasonAwards[0]?.seasonYear ?? seasonYear
   );
+
+  const heismanWatch = useMemo(
+    () => computeHeismanWatch(teams, players, rankings, 5),
+    [teams, players, rankings]
+  );
+
+  const rivalryStatuses = useMemo(
+    () => resolveRivalryGames(teams, schedule),
+    [teams, schedule]
+  );
+
+  const rivalryByGameId = useMemo(() => {
+    const map = new Map<string, { title: string; trophyName: string }>();
+    rivalryStatuses.forEach((st) => {
+      if (st.scheduledGame) {
+        map.set(st.scheduledGame.id, { title: st.rivalry.title, trophyName: st.rivalry.trophyName });
+      }
+    });
+    return map;
+  }, [rivalryStatuses]);
 
   const teamMap = useMemo(() => {
     const m = new Map<string, Team>();
@@ -236,6 +267,12 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                 NON-CONFERENCE (OOC)
               </span>
             )}
+            {rivalryByGameId.get(g.id) && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-amber-300 font-bold">
+                <Trophy className="w-2.5 h-2.5" />
+                {rivalryByGameId.get(g.id)!.title} ({rivalryByGameId.get(g.id)!.trophyName})
+              </span>
+            )}
             {g.bowlVenue && <span className="text-slate-400 truncate">{g.bowlVenue}</span>}
           </div>
 
@@ -327,10 +364,11 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
         {(
           [
             ['CFP_BOWLS', '12-Team CFP & Bowls'],
+            ['HEISMAN_RIVALRIES', 'Heisman Watch & Rivalries'],
             ['POLL', 'AP Top 25 & 134 Rankings'],
             ['CONFERENCES', 'Conferences & Champs'],
             ['SCHEDULE', 'Schedule (Locked Conf)'],
-            ['AWARDS', 'Heisman, Awards & All-America'],
+            ['AWARDS', 'Season Awards & All-America'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -350,6 +388,96 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
       {/* TAB 1: CFP BRACKET, WEEK 14 CONF CHAMPS & 40+ BOWLS */}
       {subTab === 'CFP_BOWLS' && (
         <div className="space-y-4">
+          {/* User CFP Resume & Bowl Eligibility Strip */}
+          {(() => {
+            const uTeam = teamMap.get(userTeamId);
+            if (!uTeam) return null;
+            const uRank = rankMap.get(uTeam.id);
+            const cfpSlot = projectedCfpSeeds.find((s) => s.team.id === uTeam.id);
+            const winsNeededForBowl = Math.max(0, 6 - uTeam.wins);
+            const top25Wins = schedule.filter((g) => {
+              if (!g.played) return false;
+              const isUserHome = g.homeTeamId === uTeam.id;
+              const isUserAway = g.awayTeamId === uTeam.id;
+              if (!isUserHome && !isUserAway) return false;
+              const userWon = isUserHome ? g.homeScore > g.awayScore : g.awayScore > g.homeScore;
+              if (!userWon) return false;
+              const oppId = isUserHome ? g.awayTeamId : g.homeTeamId;
+              const oppRk = rankMap.get(oppId);
+              return Boolean(oppRk && oppRk <= 25);
+            }).length;
+            return (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-[#131A26] border border-white/10 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                  <div>
+                    <div className="text-slate-400">Program Resume</div>
+                    <div className="font-display font-bold text-lg text-white mt-0.5">
+                      {uTeam.city} {uTeam.name} ({uTeam.wins}-{uTeam.losses})
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">AP / CFP Standing</div>
+                    <div className="font-display font-bold text-lg text-amber-400 mt-0.5 tabular-nums">
+                      {uRank && uRank <= 25 ? `Ranked #${uRank} AP` : `Unranked (#${uRank ?? '—'})`}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Quality Wins (vs Top 25)</div>
+                    <div className="font-display font-bold text-lg text-white mt-0.5 tabular-nums">
+                      {top25Wins} Top-25 Win{top25Wins === 1 ? '' : 's'} · Pres {uTeam.prestige ?? 80}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Bowl Eligibility (6-Win Rule)</div>
+                    <div className={`font-display font-bold text-lg mt-0.5 ${winsNeededForBowl === 0 ? 'text-emerald-400' : 'text-sky-300'}`}>
+                      {winsNeededForBowl === 0 ? 'Bowl Eligible ✓' : `${winsNeededForBowl} More Win${winsNeededForBowl > 1 ? 's' : ''} Needed`}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">12-Team CFP Outlook</div>
+                    <div className={`font-display font-bold text-lg mt-0.5 ${cfpSlot ? 'text-emerald-400' : 'text-slate-300'}`}>
+                      {cfpSlot
+                        ? cfpSlot.isBye
+                          ? `Projected #${cfpSlot.seed} (1st Rd Bye)`
+                          : `Projected #${cfpSlot.seed} Seed`
+                        : winsNeededForBowl === 0
+                          ? 'Bowl Tier Bound'
+                          : 'Outside CFP Top 12'}
+                    </div>
+                  </div>
+                </div>
+
+                {onHostCollegeGameday && (
+                  <div className="rounded-xl bg-[#131A26] border border-amber-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-display font-bold text-sm text-white">
+                        <Sparkles className="w-4 h-4 text-amber-400" />
+                        Saturday Campus GameDay Showcase ({seasonYear})
+                      </div>
+                      <p className="text-slate-400">
+                        Bring the national pregame broadcast to {uTeam.city} once per season (+4% Fan Interest, +$1.8M NIL Collective, +15 Recruiting Pts).
+                      </p>
+                    </div>
+                    {uTeam.ncaaGamedayHostedYear === seasonYear ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Hosted in {seasonYear}
+                      </span>
+                    ) : (
+                      <button
+                        onClick={onHostCollegeGameday}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold whitespace-nowrap"
+                      >
+                        <Flame className="w-3.5 h-3.5" />
+                        Host Campus GameDay
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* 12-Team CFP Seedings */}
           <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -402,6 +530,63 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                 </div>
               ))}
             </div>
+
+            {/* Projected First Round Campus Matchups & First Four Out Bubble */}
+            {(() => {
+              const { seeds, firstFourOut } = projectCfp12Seeds(teams, rankings);
+              const pairings: [number, number][] = [
+                [4, 11],
+                [5, 10],
+                [6, 9],
+                [7, 8],
+              ];
+              return (
+                <div className="pt-3 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+                  <div className="lg:col-span-8 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                      Projected First-Round Campus Matchups
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {pairings.map(([hiIdx, loIdx]) => {
+                        const host = seeds[hiIdx];
+                        const visitor = seeds[loIdx];
+                        if (!host || !visitor) return null;
+                        return (
+                          <div
+                            key={`${hiIdx}_${loIdx}`}
+                            className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <span className="text-slate-200 truncate">
+                              #{visitor.seed} {visitor.team.abbr} @ #{host.seed} {host.team.abbr}
+                            </span>
+                            <span className="text-[11px] text-slate-400 shrink-0 truncate max-w-[120px]">
+                              {host.team.stadium.name.split(' ')[0]}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="lg:col-span-4 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                      CFP Bubble · First Four Out
+                    </div>
+                    <div className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 space-y-1">
+                      {firstFourOut.map((fo) => (
+                        <div key={fo.team.id} className="flex items-center justify-between text-[11px]">
+                          <span className={fo.team.id === userTeamId ? 'text-amber-300 font-bold' : 'text-slate-300'}>
+                            #{fo.pollRank} {fo.team.city}
+                          </span>
+                          <span className="font-mono-tabular text-slate-400">
+                            {fo.team.wins}-{fo.team.losses}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {cfpGames.length > 0 && (
               <div className="pt-3 border-t border-white/10 space-y-2">
@@ -819,6 +1004,147 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
           )}
         </div>
       )}
+
+      {/* TAB 6: LIVE HEISMAN WATCH & ICONIC RIVALRY TROPHY BOARD */}
+      {subTab === 'HEISMAN_RIVALRIES' && (
+        <div className="space-y-5">
+          {/* Live Heisman Watch Top 5 */}
+          <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h2 className="font-display font-bold text-2xl text-white">
+                    {seasonYear} Live Heisman Trophy Watch (Top 5)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Updated weekly across all {teams.length} FBS schools based on production, team record, and AP poll visibility.
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-mono-tabular text-amber-400 font-semibold">
+                Week {currentWeek} Snapshot
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+              {heismanWatch.map((cand) => {
+                const topScore = heismanWatch[0]?.score || 100;
+                const pct = Math.max(25, Math.min(100, Math.round((cand.score / Math.max(1, topScore)) * 100)));
+                const isUser = cand.team.id === userTeamId;
+                return (
+                  <div
+                    key={cand.player.id}
+                    className={`rounded-lg p-3.5 border flex flex-col justify-between gap-2 ${
+                      isUser
+                        ? 'bg-[#1D283A] border-amber-400'
+                        : 'bg-[#0B0F17] border-white/10'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between text-xs font-mono-tabular">
+                        <span className="font-bold text-amber-400">#{cand.rank} Heisman</span>
+                        <span className="text-slate-400">
+                          {cand.apRank && cand.apRank <= 25 ? `AP #${cand.apRank}` : cand.team.abbr}
+                        </span>
+                      </div>
+                      <div className="font-display font-bold text-lg text-white leading-tight mt-1">
+                        {cand.player.name}
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        {cand.team.city} · {cand.player.position} ({cand.player.classYear ?? 'JR'})
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-emerald-400 mt-2">
+                        {cand.statLine}
+                      </div>
+                    </div>
+                    <div className="space-y-1 pt-2 border-t border-white/5">
+                      <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                        <span>Campaign Score</span>
+                        <span className="text-white font-semibold">{cand.score} pts</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-amber-500" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Iconic College Football Rivalry Trophy Tracker */}
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h2 className="font-display font-bold text-2xl text-white">
+                    NCAA Rivalry Trophy Games ({rivalryStatuses.length} Classics)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Win rivalry trophy matchups on your schedule to gain +2 Program Prestige &amp; +5% Campus Fan Interest.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {rivalryStatuses.map((st) => {
+                const involvesUser = st.teamA.id === userTeamId || st.teamB.id === userTeamId;
+                const winnerTeam = st.winnerTeamId ? teamMap.get(st.winnerTeamId) : undefined;
+                return (
+                  <div
+                    key={st.rivalry.id}
+                    className={`rounded-lg p-4 border space-y-2.5 ${
+                      involvesUser ? 'bg-[#1A2435] border-amber-400' : 'bg-[#0B0F17] border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-amber-400">{st.rivalry.trophyName}</span>
+                      <span className="font-mono-tabular text-slate-400">
+                        {st.scheduledGame
+                          ? st.scheduledGame.played
+                            ? 'Final'
+                            : `Week ${st.scheduledGame.week}`
+                          : 'Out of Rotation'}
+                      </span>
+                    </div>
+                    <div className="font-display font-bold text-lg text-white">{st.rivalry.title}</div>
+                    <div className="text-xs text-slate-200 flex items-center justify-between">
+                      <span>
+                        {st.teamA.city} ({st.teamA.wins}-{st.teamA.losses}) vs {st.teamB.city} ({st.teamB.wins}-{st.teamB.losses})
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">{st.rivalry.traditionNote}</p>
+                    <div className="pt-2 border-t border-white/5 flex items-center justify-between text-xs">
+                      {st.scheduledGame?.played && winnerTeam ? (
+                        <span className="text-emerald-400 font-semibold">
+                          Trophy Winner: {winnerTeam.city} ({st.scheduledGame.awayScore}–{st.scheduledGame.homeScore})
+                        </span>
+                      ) : st.scheduledGame ? (
+                        <>
+                          <span className="text-sky-300">Scheduled Week {st.scheduledGame.week}</span>
+                          {!st.scheduledGame.played && st.scheduledGame.week === currentWeek && involvesUser && (
+                            <button
+                              onClick={() => onPlayGame(st.scheduledGame!)}
+                              className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                            >
+                              Play Rivalry
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-500">Not on {seasonYear} regular slate</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -1103,11 +1429,15 @@ interface NcaaComplianceRosterViewProps {
   players: Player[];
   recruits: Player[];
   initialSection?: 'ROSTER' | 'PORTAL' | 'RECRUITING';
+  officialVisitsLeft?: number;
   onToggleRedshirt: (playerId: string) => void;
   onSetStarterOverride: (teamId: string, pos: Position, playerId: string) => void;
   onReleaseToPortal: (playerId: string) => void;
   onSignPortalPlayer: (playerId: string, nilOfferM: number) => void;
   onRecruitCommit: (recruitId: string) => void;
+  onHostOfficialVisit?: (recruitId: string) => void;
+  onPitchRecruit?: (recruitId: string) => void;
+  onToggleCaptain?: (playerId: string) => void;
 }
 
 export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> = ({
@@ -1116,18 +1446,47 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
   players,
   recruits,
   initialSection = 'ROSTER',
+  officialVisitsLeft = 3,
   onToggleRedshirt,
   onSetStarterOverride,
   onReleaseToPortal,
   onSignPortalPlayer,
   onRecruitCommit,
+  onHostOfficialVisit,
+  onPitchRecruit,
+  onToggleCaptain,
 }) => {
   const [section, setSection] = useState<'ROSTER' | 'PORTAL' | 'RECRUITING'>(initialSection);
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
+  const [starFilter, setStarFilter] = useState<'ALL' | '5' | '4' | '3'>('ALL');
+  const [showClassRanks, setShowClassRanks] = useState(false);
+  const captainIds = useMemo(() => userTeam.captainIds ?? [], [userTeam.captainIds]);
+  const captainSet = useMemo(() => new Set(captainIds), [captainIds]);
 
   const userRoster = useMemo(
-    () => players.filter((p) => p.teamId === userTeam.id).sort((a, b) => b.ovr - a.ovr),
+    () =>
+      players
+        .filter((p) => p.teamId === userTeam.id && p.recruitStatus !== 'INCOMING_COMMIT')
+        .sort((a, b) => b.ovr - a.ovr),
     [players, userTeam.id]
+  );
+
+  const incomingCommits = useMemo(
+    () =>
+      players
+        .filter((p) => p.teamId === userTeam.id && p.recruitStatus === 'INCOMING_COMMIT')
+        .sort((a, b) => b.ovr - a.ovr),
+    [players, userTeam.id]
+  );
+
+  const teamNeeds = useMemo(() => computeTeamPositionNeeds(userRoster), [userRoster]);
+  const nationalClassRanks = useMemo(
+    () => computeNcaaRecruitingClassRankings(teams, players),
+    [teams, players]
+  );
+  const userClassRank = useMemo(
+    () => nationalClassRanks.find((r) => r.team.id === userTeam.id),
+    [nationalClassRanks, userTeam.id]
   );
 
   const portalPool = useMemo(
@@ -1142,12 +1501,19 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
   const recruitPool = useMemo(
     () =>
       recruits
-        .filter((p) => !p.teamId && (posFilter === 'ALL' || p.position === posFilter))
+        .filter((p) => {
+          if (p.teamId) return false;
+          if (posFilter !== 'ALL' && p.position !== posFilter) return false;
+          if (starFilter === '5') return p.ovr >= 81;
+          if (starFilter === '4') return p.ovr >= 75 && p.ovr < 81;
+          if (starFilter === '3') return p.ovr < 75;
+          return true;
+        })
         .sort((a, b) => b.ovr - a.ovr),
-    [recruits, posFilter]
+    [recruits, posFilter, starFilter]
   );
 
-  const scholarshipCount = userRoster.length;
+  const scholarshipCount = userRoster.length + incomingCommits.length;
   const scholarshipsLeft = Math.max(0, NCAA_SCHOLARSHIP_LIMIT - scholarshipCount);
   const nilRemain = Math.max(0, (userTeam.nilCollectivesBudgetM ?? 14) - (userTeam.nilSpentM ?? 0));
 
@@ -1195,7 +1561,7 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            Roster &amp; Redshirts ({userRoster.length})
+            Active Roster ({userRoster.length}){incomingCommits.length > 0 ? ` · ${incomingCommits.length} Incoming` : ''}
           </button>
           <button
             onClick={() => setSection('PORTAL')}
@@ -1265,6 +1631,24 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
             </div>
           </div>
 
+          {onToggleCaptain && (
+            <div className="rounded-lg bg-[#131A26] border border-amber-500/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-200">
+                <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  <span className="font-semibold text-white">Team Captains ({captainIds.length}/3):</span>{' '}
+                  {captainIds.length > 0
+                    ? userRoster
+                        .filter((p) => captainSet.has(p.id))
+                        .map((p) => `${p.position} ${p.name}`)
+                        .join(', ')
+                    : 'Name up to 3 student-athlete captains for a +2 AWR leadership boost.'}
+                </span>
+              </div>
+              <span className="text-slate-400 font-mono-tabular">Gold C Patch Active</span>
+            </div>
+          )}
+
           <div className="rounded-xl bg-[#131A26] border border-white/10 p-4 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -1284,15 +1668,26 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
                   .filter((p) => posFilter === 'ALL' || p.position === posFilter)
                   .map((p) => {
                     const isStarter = userTeam.starterOverrideIds?.[p.position] === p.id;
+                    const isCaptain = captainSet.has(p.id);
                     return (
                       <tr key={p.id} className="border-b border-white/5 hover:bg-white/5">
                         <td className="py-2 font-semibold text-white">
-                          #{p.jersey} {p.name}
-                          {isStarter && (
-                            <span className="ml-2 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
-                              STARTER
-                            </span>
-                          )}
+                          <span className="inline-flex items-center gap-1.5">
+                            {isCaptain && (
+                              <span
+                                className="inline-flex items-center justify-center w-4 h-4 rounded bg-amber-500 text-slate-950 font-display font-extrabold text-[10px] shrink-0"
+                                title="Team Captain (+2 AWR leadership bonus)"
+                              >
+                                C
+                              </span>
+                            )}
+                            <span>#{p.jersey} {p.name}</span>
+                            {isStarter && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
+                                STARTER
+                              </span>
+                            )}
+                          </span>
                         </td>
                         <td className="py-2 text-center text-slate-300">{p.position}</td>
                         <td className="py-2 text-center font-mono-tabular text-amber-300 font-semibold">
@@ -1309,6 +1704,22 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
                           ${(p.nilValueM ?? 0.25).toFixed(2)}M
                         </td>
                         <td className="py-2 text-right space-x-1.5 whitespace-nowrap">
+                          {onToggleCaptain && (
+                            <button
+                              onClick={() => onToggleCaptain(p.id)}
+                              disabled={!isCaptain && captainIds.length >= 3}
+                              className={`px-2 py-1 rounded text-[11px] font-bold border transition-colors ${
+                                isCaptain
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                  : captainIds.length >= 3
+                                    ? 'bg-[#0B0F17] border-white/5 text-slate-600 cursor-not-allowed'
+                                    : 'bg-[#0B0F17] border-white/15 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                              }`}
+                              title="Assign/remove Team Captain patch (up to 3 captains; +2 AWR)"
+                            >
+                              {isCaptain ? 'C✓' : 'C'}
+                            </button>
+                          )}
                           {!isStarter && (
                             <button
                               onClick={() => onSetStarterOverride(userTeam.id, p.position, p.id)}
@@ -1342,6 +1753,46 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
               </tbody>
             </table>
           </div>
+
+          {incomingCommits.length > 0 && (
+            <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-lg text-white">
+                    Incoming Recruiting Class ({incomingCommits.length})
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Signed NLI commits are held off the active roster and ineligible for games until Spring Practice and the Annual Spring Game are completed.
+                  </p>
+                </div>
+                <span className="text-xs font-mono-tabular font-semibold text-amber-300">
+                  Locked Until Spring Camp
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                {incomingCommits
+                  .filter((p) => posFilter === 'ALL' || p.position === posFilter)
+                  .map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">
+                          {p.name} ({p.position})
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-tabular">
+                          FR · {p.ovr} OVR · {p.spd} SPD · {p.awr} AWR
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-semibold text-amber-300 shrink-0">
+                        Awaiting Spring
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1397,63 +1848,201 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
 
       {/* SECTION 3: HS RECRUITING & SIGNING DAY */}
       {section === 'RECRUITING' && (
-        <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display font-bold text-2xl text-white">
-                High School Recruiting &amp; National Signing Day
-              </h2>
-              <p className="text-xs text-slate-400">
-                Sign top 4★ &amp; 5★ freshmen to scholarships ({scholarshipsLeft} scholarship slots open on {userTeam.abbr} roster).
-              </p>
+        <div className="space-y-4">
+          {/* National Recruiting Class Standing + Position Needs Matrix */}
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-mono-tabular text-amber-400 font-semibold">
+                  NATIONAL CLASS RANK #{userClassRank?.rank ?? '—'} OF {teams.length} · {userClassRank?.classPoints ?? 0} PTS
+                </div>
+                <h2 className="font-display font-bold text-xl text-white">
+                  Program Recruiting Needs &amp; Freshman Class Tracker
+                </h2>
+                <div className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                  Current Freshmen &amp; Commits: {userClassRank?.commitsCount ?? 0} total · {userClassRank?.fiveStars ?? 0} 5★ · {userClassRank?.fourStars ?? 0} 4★ · {userClassRank?.threeStars ?? 0} 3★ · {incomingCommits.length} Awaiting Spring Enrollment
+                </div>
+                <div className="text-[11px] text-amber-300 mt-1">
+                  New HS recruits cannot join the active roster until Spring Practice and the Spring Game are finished.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowClassRanks((v) => !v)}
+                className="px-3.5 py-2 rounded-lg bg-[#0B0F17] border border-white/15 hover:border-amber-400 text-xs font-semibold text-amber-300"
+              >
+                {showClassRanks ? 'Hide National Top 25 Classes' : 'View National Top 25 Classes'}
+              </button>
             </div>
-            <span className="text-xs text-amber-300 font-semibold">
-              Program Prestige: {userTeam.prestige ?? 80} / 99
-            </span>
-          </div>
 
-          {recruitPool.length === 0 ? (
-            <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-6 text-center text-xs text-slate-400">
-              All top prospects in this cycle have signed. Advance to the next offseason to scout a fresh incoming Freshman class!
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[500px] overflow-y-auto pr-1">
-              {recruitPool.slice(0, 60).map((r) => {
-                const stars = r.ovr >= 81 ? '★★★★★' : r.ovr >= 75 ? '★★★★' : '★★★';
-                return (
-                  <div
-                    key={r.id}
-                    className="rounded-lg bg-[#0B0F17] border border-white/10 p-3 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-amber-400 font-bold">{stars} FRESHMAN</div>
-                      <div className="font-semibold text-white truncate">
-                        {r.name} ({r.position})
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {r.ovr} OVR · {r.spd} SPD · 4 Yrs Elig
-                      </div>
-                    </div>
-                    <button
-                      disabled={scholarshipsLeft <= 0}
-                      onClick={() => onRecruitCommit(r.id)}
-                      className={`flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold text-[11px] shrink-0 ${
-                        scholarshipsLeft > 0
-                          ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+              {teamNeeds.map((n) => (
+                <div
+                  key={n.group}
+                  className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 flex flex-col gap-0.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">{n.group}</span>
+                    <span
+                      className={`text-[10px] font-bold ${
+                        n.needLevel === 'CRITICAL'
+                          ? 'text-red-400'
+                          : n.needLevel === 'MODERATE'
+                            ? 'text-amber-300'
+                            : 'text-emerald-400'
                       }`}
                     >
-                      <UserPlus className="w-3 h-3" />
-                      Sign NLI
-                    </button>
+                      {n.needLevel}
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="text-[11px] text-slate-400 font-mono-tabular">
+                    {n.currentCount} / {n.targetCount} Depth
+                  </div>
+                </div>
+              ))}
             </div>
-          )}
+
+            {showClassRanks && (
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="text-xs font-semibold text-slate-300">
+                  Top 25 NCAA National Recruiting Class Rankings
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 max-h-60 overflow-y-auto pr-1 text-xs">
+                  {nationalClassRanks.slice(0, 25).map((entry) => (
+                    <div
+                      key={entry.team.id}
+                      className={`rounded-lg px-3 py-2 border flex items-center justify-between gap-2 ${
+                        entry.team.id === userTeam.id
+                          ? 'bg-amber-500/15 border-amber-400'
+                          : 'bg-[#0B0F17] border-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">
+                          #{entry.rank} {entry.team.city}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono-tabular">
+                          {entry.fiveStars}x5★ · {entry.fourStars}x4★ · {entry.commitsCount} FR
+                        </div>
+                      </div>
+                      <span className="font-mono-tabular font-bold text-amber-400 shrink-0">
+                        {entry.classPoints}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display font-bold text-2xl text-white">
+                  High School Recruiting &amp; Official Campus Visits
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Pitch NFL Draft pipeline prestige (+1 OVR) or host Official Visits (+2 OVR / +3 AWR) before signing National Letters of Intent ({scholarshipsLeft} scholarships left).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0F17] border border-white/10">
+                  {(['ALL', '5', '4', '3'] as const).map((st) => (
+                    <button
+                      key={st}
+                      onClick={() => setStarFilter(st)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                        starFilter === st ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {st === 'ALL' ? 'All Stars' : `${st}★`}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono-tabular text-sky-300 font-semibold">
+                  <MapPin className="w-3.5 h-3.5 inline mr-1" />
+                  Official Visits Left: {officialVisitsLeft}
+                </span>
+                <span className="text-amber-300 font-semibold">
+                  Prestige: {userTeam.prestige ?? 80} / 99
+                </span>
+              </div>
+            </div>
+
+            {recruitPool.length === 0 ? (
+              <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-6 text-center text-xs text-slate-400">
+                No prospects match this star/position filter, or all top prospects in this cycle have signed. Advance to the next offseason to scout a fresh Freshman class!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[500px] overflow-y-auto pr-1">
+                {recruitPool.slice(0, 60).map((r) => {
+                  const stars = r.ovr >= 81 ? '★★★★★' : r.ovr >= 75 ? '★★★★' : '★★★';
+                  const isVisited = Boolean(r.officialVisitHosted);
+                  const isPitched = Boolean(r.pipelinePitched);
+                  return (
+                    <div
+                      key={r.id}
+                      className={`rounded-lg p-3 border flex items-center justify-between gap-2 text-xs ${
+                        isVisited ? 'bg-[#192336] border-sky-400/50' : 'bg-[#0B0F17] border-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] text-amber-400 font-bold">
+                          {stars} FRESHMAN {isVisited ? '· VISITED' : ''}{isPitched ? ' · PITCHED' : ''}
+                        </div>
+                        <div className="font-semibold text-white truncate">
+                          {r.name} ({r.position})
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-tabular">
+                          {r.ovr} OVR · {r.spd} SPD · {r.awr} AWR · 4y Elig
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1 shrink-0">
+                        <div className="flex items-center gap-1">
+                          {!isPitched && onPitchRecruit && (
+                            <button
+                              onClick={() => onPitchRecruit(r.id)}
+                              className="px-2 py-1 rounded font-semibold text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/30"
+                              title="Pitch Program Tradition & NFL Draft Pipeline (+1 OVR / +2 AWR)"
+                            >
+                              Pitch
+                            </button>
+                          )}
+                          {!isVisited && onHostOfficialVisit && (
+                            <button
+                              disabled={officialVisitsLeft <= 0}
+                              onClick={() => onHostOfficialVisit(r.id)}
+                              className={`px-2 py-1 rounded font-semibold text-[11px] ${
+                                officialVisitsLeft > 0
+                                  ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-400/35'
+                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              Visit
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          disabled={scholarshipsLeft <= 0}
+                          onClick={() => onRecruitCommit(r.id)}
+                          className={`flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg font-bold text-[11px] ${
+                            scholarshipsLeft > 0
+                              ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <UserPlus className="w-3 h-3" />
+                          Sign NLI
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
-      {void teams}
       {void CheckCircle2}
     </div>
   );

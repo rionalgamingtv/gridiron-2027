@@ -5,8 +5,13 @@ import {
 } from '../data/ncaa2026Teams';
 import {
   CollegeClassYear,
+  HeismanWatchCandidate,
   NcaaConferenceId,
   NcaaPollEntry,
+  NcaaRecruitingClassRankEntry,
+  NcaaRivalryDefinition,
+  NcaaRivalryMatchStatus,
+  NcaaTeamNeed,
   NewsItem,
   Player,
   PlayerSeasonStats,
@@ -48,6 +53,7 @@ function emptyStats(): PlayerSeasonStats {
     defInt: 0,
     fgMade: 0,
     fgAtt: 0,
+    fumbles: 0,
   };
 }
 
@@ -937,6 +943,21 @@ export function rolloverNcaaSeason(params: {
   };
 
   for (const p of players) {
+    if (p.recruitStatus === 'INCOMING_COMMIT') {
+      // Newly signed recruits wait until Spring Practice & Spring Game to enroll actively as Freshmen
+      survivingPlayers.push({
+        ...p,
+        classYear: 'FR',
+        eligibilityRemaining: 4,
+        recruitStatus: 'INCOMING_COMMIT',
+        transferPortalStatus: 'COMMITTED',
+        injuryWeeks: 0,
+        onInjuredReserve: false,
+        stats: emptyStats(),
+      });
+      continue;
+    }
+
     const t = p.teamId ? teamMap.get(p.teamId) : undefined;
     const isGraduating = p.classYear === 'SR' || (p.eligibilityRemaining ?? 2) <= 1;
 
@@ -973,6 +994,7 @@ export function rolloverNcaaSeason(params: {
             defInt: s.defInt,
             fgMade: s.fgMade,
             fgAtt: s.fgAtt,
+            fumbles: s.fumbles,
             rings: p.teamId === championTeamId ? 1 : 0,
           },
           isHallOfFamer: false,
@@ -993,6 +1015,7 @@ export function rolloverNcaaSeason(params: {
       ...p,
       teamId: portalRoll ? null : p.teamId,
       transferPortalStatus: portalRoll ? 'IN_PORTAL' : 'ROSTERED',
+      recruitStatus: 'ENROLLED',
       age: p.age + 1,
       classYear: nextClass,
       redshirted: false,
@@ -1026,6 +1049,7 @@ export function rolloverNcaaSeason(params: {
       const r = recruits[recIdx++];
       r.teamId = t.id;
       r.transferPortalStatus = 'COMMITTED';
+      r.recruitStatus = 'INCOMING_COMMIT';
       survivingPlayers.push(r);
     }
   });
@@ -1062,3 +1086,355 @@ export function rolloverNcaaSeason(params: {
     news,
   };
 }
+
+export const NCAA_RIVALRY_GAMES: NcaaRivalryDefinition[] = [
+  {
+    id: 'riv_the_game',
+    title: 'The Game',
+    trophyName: 'Big Ten Supremacy',
+    teamAId: 'ncaa_osu',
+    teamBId: 'ncaa_mich',
+    traditionNote: 'The fiercely contested Big Ten classic separating Columbus and Ann Arbor.',
+  },
+  {
+    id: 'riv_iron_bowl',
+    title: 'Iron Bowl',
+    trophyName: 'Foy-ODK Sportsmanship Trophy',
+    teamAId: 'ncaa_bama',
+    teamBId: 'ncaa_aub',
+    traditionNote: 'Alabama vs. Auburn — state bragging rights in the heart of the SEC.',
+  },
+  {
+    id: 'riv_red_river',
+    title: 'Red River Rivalry',
+    trophyName: 'Golden Hat Trophy',
+    teamAId: 'ncaa_tex',
+    teamBId: 'ncaa_ou',
+    traditionNote: 'Longhorns vs. Sooners — iconic State Fair clash for the Golden Hat.',
+  },
+  {
+    id: 'riv_cocktail',
+    title: 'Florida–Georgia Classic',
+    trophyName: 'Okefenokee Oar',
+    teamAId: 'ncaa_uga',
+    teamBId: 'ncaa_fla',
+    traditionNote: 'SEC East powerhouse showdown at neutral Jacksonville turf.',
+  },
+  {
+    id: 'riv_shillelagh',
+    title: 'USC–Notre Dame',
+    trophyName: 'Jeweled Shillelagh',
+    teamAId: 'ncaa_usc',
+    teamBId: 'ncaa_nd',
+    traditionNote: 'Coast-to-coast intersectional rivalry played for the Jeweled Shillelagh.',
+  },
+  {
+    id: 'riv_army_navy',
+    title: 'Army–Navy Game',
+    trophyName: 'Commander-in-Chief’s Leg',
+    teamAId: 'ncaa_army',
+    teamBId: 'ncaa_navy',
+    traditionNote: 'America’s storied service academy tradition with full-stadium pageantry.',
+  },
+  {
+    id: 'riv_palmetto',
+    title: 'Palmetto Bowl',
+    trophyName: 'Palmetto Trophy',
+    teamAId: 'ncaa_clem',
+    teamBId: 'ncaa_scar',
+    traditionNote: 'ACC vs. SEC intrastate battle for South Carolina supremacy.',
+  },
+  {
+    id: 'riv_cascade',
+    title: 'Cascade Clash',
+    trophyName: 'Pacific Northwest Crown',
+    teamAId: 'ncaa_ore',
+    teamBId: 'ncaa_wash',
+    traditionNote: 'Big Ten Pacific Northwest showdown between Ducks and Huskies.',
+  },
+  {
+    id: 'riv_fsu_mia',
+    title: 'FSU–Miami Showdown',
+    trophyName: 'Seminole-Hurricane Cup',
+    teamAId: 'ncaa_fsu',
+    teamBId: 'ncaa_mia',
+    traditionNote: 'ACC Sunshine State shootout loaded with NFL Draft talent.',
+  },
+  {
+    id: 'riv_paul_bunyan',
+    title: 'Michigan–Michigan State',
+    trophyName: 'Paul Bunyan Trophy',
+    teamAId: 'ncaa_mich',
+    teamBId: 'ncaa_msu',
+    traditionNote: 'Wolverines vs. Spartans battling for the four-foot wooden Paul Bunyan Trophy.',
+  },
+  {
+    id: 'riv_magnolia',
+    title: 'Magnolia Bowl',
+    trophyName: 'Magnolia Trophy',
+    teamAId: 'ncaa_lsu',
+    teamBId: 'ncaa_ole',
+    traditionNote: 'SEC West rivalry fueled by night games in Death Valley and Oxford.',
+  },
+  {
+    id: 'riv_clean_old',
+    title: 'Clean, Old-Fashioned Hate',
+    trophyName: 'Governor’s Cup',
+    teamAId: 'ncaa_uga',
+    teamBId: 'ncaa_gt',
+    traditionNote: 'Annual in-state Peach State clash between Georgia and Georgia Tech.',
+  },
+];
+
+export function computeHeismanWatch(
+  teams: Team[],
+  players: Player[],
+  rankings: NcaaPollEntry[],
+  limit = 5
+): HeismanWatchCandidate[] {
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+  const rankMap = new Map(rankings.map((r) => [r.teamId, r.rank]));
+
+  const scored = players
+    .filter((p) => p.teamId && teamMap.has(p.teamId) && !p.redshirted && !p.onInjuredReserve)
+    .map((p) => {
+      const tm = teamMap.get(p.teamId!)!;
+      const apRank = rankMap.get(tm.id) ?? null;
+      const s = p.stats;
+      const hasStats = s.gamesPlayed > 0;
+      const rankBonus = apRank && apRank <= 25 ? (26 - apRank) * 1.4 : 0;
+      const prestigeBonus = (tm.prestige ?? 75) * 0.2;
+
+      const statScore = hasStats
+        ? s.passYards * 0.036 +
+          s.passTD * 4.5 +
+          s.rushYards * 0.095 +
+          s.rushTD * 5.2 +
+          s.recYards * 0.095 +
+          s.recTD * 5.2 +
+          s.tackles * 0.95 +
+          s.sacks * 4.2 +
+          s.defInt * 6 -
+          s.interceptions * 2.2
+        : p.ovr * 1.15;
+
+      const score = Math.round(statScore + rankBonus + prestigeBonus + tm.wins * 3.5);
+      const statLine = hasStats
+        ? p.position === 'QB'
+          ? `${s.passYards} PYD · ${s.passTD} TD · ${s.rushYards} RYD`
+          : p.position === 'RB'
+            ? `${s.rushYards} RYD · ${s.rushTD} TD · ${s.recYards} REC`
+            : ['WR', 'TE'].includes(p.position)
+              ? `${s.receptions} REC · ${s.recYards} YD · ${s.recTD} TD`
+              : `${s.tackles} TKL · ${s.sacks} SCK · ${s.defInt} INT`
+        : `${p.ovr} OVR Preseason Favorite`;
+
+      return { player: p, team: tm, apRank, score, statLine };
+    })
+    .sort((a, b) => b.score - a.score || b.player.ovr - a.player.ovr)
+    .slice(0, limit);
+
+  return scored.map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }));
+}
+
+export function resolveRivalryGames(
+  teams: Team[],
+  schedule: ScheduledGame[]
+): NcaaRivalryMatchStatus[] {
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+  const results: NcaaRivalryMatchStatus[] = [];
+
+  for (const riv of NCAA_RIVALRY_GAMES) {
+    const teamA = teamMap.get(riv.teamAId);
+    const teamB = teamMap.get(riv.teamBId);
+    if (!teamA || !teamB) continue;
+    const scheduledGame = schedule.find(
+      (g) =>
+        (g.homeTeamId === riv.teamAId && g.awayTeamId === riv.teamBId) ||
+        (g.homeTeamId === riv.teamBId && g.awayTeamId === riv.teamAId)
+    );
+    const winnerTeamId =
+      scheduledGame && scheduledGame.played
+        ? scheduledGame.homeScore >= scheduledGame.awayScore
+          ? scheduledGame.homeTeamId
+          : scheduledGame.awayTeamId
+        : undefined;
+
+    results.push({
+      rivalry: riv,
+      teamA,
+      teamB,
+      scheduledGame,
+      winnerTeamId,
+    });
+  }
+
+  return results;
+}
+
+export function computeTeamPositionNeeds(roster: Player[]): NcaaTeamNeed[] {
+  const counts = new Map<string, number>();
+  roster.forEach((p) => {
+    counts.set(p.position, (counts.get(p.position) ?? 0) + 1);
+  });
+
+  const groups: { group: string; label: string; positions: Position[]; target: number }[] = [
+    { group: 'QB', label: 'Quarterbacks', positions: ['QB'], target: 3 },
+    { group: 'RB', label: 'Running Backs', positions: ['RB'], target: 4 },
+    { group: 'WR_TE', label: 'WR / Tight Ends', positions: ['WR', 'TE'], target: 6 },
+    { group: 'OL', label: 'Offensive Line', positions: ['OL'], target: 6 },
+    { group: 'FRONT7', label: 'DL & Linebackers', positions: ['DL', 'LB'], target: 8 },
+    { group: 'DB', label: 'Corner & Safety', positions: ['CB', 'S'], target: 6 },
+  ];
+
+  return groups.map((g) => {
+    const cur = g.positions.reduce((s, pos) => s + (counts.get(pos) ?? 0), 0);
+    const needLevel: NcaaTeamNeed['needLevel'] =
+      cur <= Math.max(1, g.target - 2)
+        ? 'CRITICAL'
+        : cur < g.target
+          ? 'MODERATE'
+          : 'FILLED';
+    return {
+      group: g.group,
+      label: g.label,
+      currentCount: cur,
+      targetCount: g.target,
+      needLevel,
+    };
+  });
+}
+
+export function computeNcaaRecruitingClassRankings(
+  teams: Team[],
+  players: Player[]
+): NcaaRecruitingClassRankEntry[] {
+  const frByTeam = new Map<string, Player[]>();
+  players.forEach((p) => {
+    if (p.teamId && p.classYear === 'FR') {
+      const list = frByTeam.get(p.teamId) ?? [];
+      list.push(p);
+      frByTeam.set(p.teamId, list);
+    }
+  });
+
+  const raw = teams.map((team) => {
+    const frs = frByTeam.get(team.id) ?? [];
+    let fiveStars = 0;
+    let fourStars = 0;
+    let threeStars = 0;
+    let starPoints = 0;
+    for (const r of frs) {
+      if (r.ovr >= 81) {
+        fiveStars++;
+        starPoints += 28 + (r.ovr - 81) * 2;
+      } else if (r.ovr >= 75) {
+        fourStars++;
+        starPoints += 17 + (r.ovr - 75);
+      } else {
+        threeStars++;
+        starPoints += 9;
+      }
+    }
+    const prestigeBaseline = Math.round(((team.prestige ?? 75) - 55) * 3.1);
+    const classPoints = Math.max(25, prestigeBaseline + starPoints);
+    return {
+      team,
+      commitsCount: frs.length,
+      fiveStars,
+      fourStars,
+      threeStars,
+      classPoints,
+    };
+  });
+
+  raw.sort(
+    (a, b) =>
+      b.classPoints - a.classPoints ||
+      b.fiveStars - a.fiveStars ||
+      b.fourStars - a.fourStars ||
+      (b.team.prestige ?? 75) - (a.team.prestige ?? 75)
+  );
+
+  return raw.map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }));
+}
+
+export interface ProjectedCfpSeed {
+  seed: number;
+  team: Team;
+  pollRank: number;
+  isConfLeader: boolean;
+  hasBye: boolean;
+}
+
+export function projectCfp12Seeds(
+  teams: Team[],
+  rankings: NcaaPollEntry[]
+): { seeds: ProjectedCfpSeed[]; firstFourOut: { team: Team; pollRank: number }[] } {
+  const teamMap = new Map(teams.map((t) => [t.id, t]));
+  const ordered = rankings
+    .map((r) => ({ entry: r, team: teamMap.get(r.teamId) }))
+    .filter((x): x is { entry: NcaaPollEntry; team: Team } => Boolean(x.team));
+
+  // Highest ranked team per conference (except Independents) acts as projected conf champ
+  const confTopTeamId = new Map<NcaaConferenceId, string>();
+  for (const { team } of ordered) {
+    const conf = team.ncaaConference ?? 'IND';
+    if (conf !== 'IND' && !confTopTeamId.has(conf)) {
+      confTopTeamId.set(conf, team.id);
+    }
+  }
+
+  // Top 4 conference champions receive #1-#4 First-Round Byes
+  const top4ConfChamps = ordered
+    .filter(({ team }) => confTopTeamId.get(team.ncaaConference ?? 'IND') === team.id)
+    .slice(0, 4);
+  const byeIds = new Set(top4ConfChamps.map((x) => x.team.id));
+
+  // Highest 5th conf champ auto-bid (or next at-large if <= 4 confs)
+  const fifthConfChamp = ordered.find(
+    ({ team }) => !byeIds.has(team.id) && confTopTeamId.get(team.ncaaConference ?? 'IND') === team.id
+  );
+
+  const atLargePool = ordered.filter(
+    ({ team }) => !byeIds.has(team.id) && team.id !== fifthConfChamp?.team.id
+  );
+
+  const restOrdered = [
+    ...(fifthConfChamp ? [fifthConfChamp] : []),
+    ...atLargePool,
+  ].sort((a, b) => a.entry.rank - b.entry.rank);
+
+  const seeds: ProjectedCfpSeed[] = [
+    ...top4ConfChamps.map((x, idx) => ({
+      seed: idx + 1,
+      team: x.team,
+      pollRank: x.entry.rank,
+      isConfLeader: true,
+      hasBye: true,
+    })),
+    ...restOrdered.slice(0, 8).map((x, idx) => ({
+      seed: idx + 5,
+      team: x.team,
+      pollRank: x.entry.rank,
+      isConfLeader: confTopTeamId.get(x.team.ncaaConference ?? 'IND') === x.team.id,
+      hasBye: false,
+    })),
+  ];
+
+  const seededIds = new Set(seeds.map((s) => s.team.id));
+  const firstFourOut = ordered
+    .filter(({ team }) => !seededIds.has(team.id))
+    .slice(0, 4)
+    .map(({ team, entry }) => ({ team, pollRank: entry.rank }));
+
+  return { seeds, firstFourOut };
+}
+
+

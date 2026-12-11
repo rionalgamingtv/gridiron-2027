@@ -283,6 +283,7 @@ function makePlayer(teamId: string, idx: number, raw: RawPlayer): Player {
       defInt: 0,
       fgMade: 0,
       fgAtt: 0,
+      fumbles: 0,
     },
   };
 }
@@ -1833,6 +1834,12 @@ export const INITIAL_FREE_AGENTS: Player[] = [
   makePlayer('fa', 32, ['Marcus Williams', 'S', 30, 32, 80, 87, 5.5, 91]),
   makePlayer('fa', 33, ['Eddy Pineiro', 'K', 31, 4, 83, 60, 3.4, 95]),
   makePlayer('fa', 34, ['Matt Prater', 'K', 42, 5, 80, 52, 2.5, 96]),
+  makePlayer('fa', 35, ['Art Schlichter', 'QB', 34, 10, 74, 72, 2.2, 35]),
+  makePlayer('fa', 36, ['Stanley Wilson', 'RB', 31, 22, 75, 82, 2.0, 30]),
+  makePlayer('fa', 37, ['Earl Ferrell', 'RB', 32, 31, 76, 81, 2.1, 32]),
+  makePlayer('fa', 38, ['Merle Hapes', 'RB', 33, 44, 73, 76, 1.8, 28]),
+  makePlayer('fa', 39, ['Rae Carruth', 'WR', 32, 89, 77, 86, 2.4, 25]),
+  makePlayer('fa', 40, ['Colin Kaepernick', 'QB', 38, 7, 79, 85, 4.5, 86]),
 ].map((p) => ({ ...p, teamId: null }));
 
 export const AVAILABLE_COACHES: Coach[] = [

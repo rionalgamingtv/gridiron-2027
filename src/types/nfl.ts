@@ -83,6 +83,7 @@ export interface PlayerSeasonStats {
   defInt: number;
   fgMade: number;
   fgAtt: number;
+  fumbles: number;
 }
 
 export interface CareerStatTotals {
@@ -103,6 +104,7 @@ export interface CareerStatTotals {
   defInt: number;
   fgMade: number;
   fgAtt: number;
+  fumbles: number;
   rings: number;
   proBowls?: number;
   mvps?: number;
@@ -152,8 +154,68 @@ export interface Player {
   nilContractYears?: number;
   nilRetentionLocked?: boolean;
   transferPortalStatus?: 'ROSTERED' | 'IN_PORTAL' | 'COMMITTED';
+  recruitStatus?: 'INCOMING_COMMIT' | 'ENROLLED';
+  officialVisitHosted?: boolean;
+  pipelinePitched?: boolean;
+  onTradeBlock?: boolean;
+  franchiseTaggedSeasonYear?: number;
   stats: PlayerSeasonStats;
   careerStats?: CareerStatTotals;
+}
+
+export type OffGameplanEmphasis = 'BALANCED' | 'AIR_RAID' | 'SMASHMOUTH' | 'PLAY_ACTION';
+export type DefGameplanEmphasis = 'BALANCED' | 'BLITZ_PRESSURE' | 'NO_FLY_ZONE' | 'RUN_WALL';
+
+export interface WeeklyGameplan {
+  offEmphasis: OffGameplanEmphasis;
+  defEmphasis: DefGameplanEmphasis;
+  installedWeek: number;
+}
+
+export interface NflPowerRankingEntry {
+  rank: number;
+  team: Team;
+  ovr: number;
+  offRank: number;
+  defRank: number;
+  pointDiff: number;
+  powerScore: number;
+  tierLabel: 'Super Bowl Contender' | 'Playoff Mix' | 'In The Hunt' | 'Rebuilding';
+}
+
+export interface NflPlayerOfWeekEntry {
+  conference: Conference;
+  side: 'OFFENSE' | 'DEFENSE';
+  player: Player;
+  team: Team;
+  statLine: string;
+  score: number;
+}
+
+export interface HeismanWatchCandidate {
+  rank: number;
+  player: Player;
+  team: Team;
+  apRank: number | null;
+  score: number;
+  statLine: string;
+}
+
+export interface NcaaRivalryDefinition {
+  id: string;
+  title: string;
+  trophyName: string;
+  teamAId: string;
+  teamBId: string;
+  traditionNote: string;
+}
+
+export interface NcaaRivalryMatchStatus {
+  rivalry: NcaaRivalryDefinition;
+  teamA: Team;
+  teamB: Team;
+  scheduledGame?: ScheduledGame;
+  winnerTeamId?: string;
 }
 
 export type InjurySeverity = 'Minor' | 'Moderate' | 'Severe' | 'Season-Ending';
@@ -247,6 +309,9 @@ export interface Team {
   confLosses?: number;
   nilCollectivesBudgetM?: number;
   nilSpentM?: number;
+  captainIds?: string[];
+  tradeBlockPlayerIds?: string[];
+  ncaaGamedayHostedYear?: number;
 }
 
 export interface BillionaireBuyer {
@@ -384,7 +449,8 @@ export type LeaguePhase =
   | 'DRAFT_LATE_APRIL'
   | 'FISCAL_YEAR_JUNE_1'
   | 'TRAINING_CAMP_JULY'
-  | 'PRESEASON';
+  | 'PRESEASON'
+  | 'SPRING_PRACTICE';
 
 export interface ProBowlSelection {
   playerId: string;
@@ -557,6 +623,7 @@ export interface LiveGameBoxEntry {
   tackles: number;
   sacks: number;
   defInt: number;
+  fumbles: number;
 }
 
 export interface GameResultPayload {
@@ -594,6 +661,7 @@ export interface SavedLiveGameState {
   selectedOffPlayId: string;
   selectedDefPlayId: string;
   kickType: 'FG' | 'PAT';
+  isTwoPointTry?: boolean;
   playLog: string[];
   boxScore: Record<string, LiveGameBoxEntry>;
   savedAt: number;
@@ -649,3 +717,51 @@ export interface CpuTradeOffer {
   partnerPickIds: string[];
   pitch: string;
 }
+
+export type WeatherCondition = 'Dome' | 'Clear' | 'Crisp' | 'Windy' | 'Rain' | 'Snow';
+
+export interface MatchupWeather {
+  condition: WeatherCondition;
+  tempF: number;
+  windMph: number;
+  passMod: number; // multiplier around 0.90..1.03
+  kickMod: number; // accuracy zone penalty in percentage points (0..4)
+  label: string;
+}
+
+export interface NcaaRecruitingClassRankEntry {
+  rank: number;
+  team: Team;
+  commitsCount: number;
+  fiveStars: number;
+  fourStars: number;
+  threeStars: number;
+  classPoints: number;
+}
+
+export interface NcaaTeamNeed {
+  group: string;
+  label: string;
+  currentCount: number;
+  targetCount: number;
+  needLevel: 'CRITICAL' | 'MODERATE' | 'FILLED';
+}
+
+export interface NflShopOffer {
+  id: string;
+  partnerTeam: Team;
+  partnerPickIds: string[];
+  partnerPlayerIds: string[];
+  summaryLabel: string;
+  pitch: string;
+  fairnessPct: number;
+}
+
+export interface NflBlacklistEntry {
+  id: string;
+  name: string;
+  position?: Position;
+  reason: string;
+  addedYear?: number;
+}
+

@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Search, UserPlus } from 'lucide-react';
+import { Ban, CheckCircle2, Search, UserPlus } from 'lucide-react';
 import { SALARY_CAP_2026 } from '../data/nfl2026Teams';
-import { Player, Position, Team } from '../types/nfl';
-import { calculateTeamPayroll } from '../utils/franchiseEngine';
+import { NflBlacklistEntry, Player, Position, Team } from '../types/nfl';
+import { calculateTeamPayroll, findBlacklistEntry } from '../utils/franchiseEngine';
 
 interface FreeAgencyViewProps {
   userTeam: Team;
   players: Player[];
+  nflBlacklist?: NflBlacklistEntry[];
   onSignFreeAgent: (playerId: string, salary: number, years: number) => void;
 }
 
@@ -15,6 +16,7 @@ const POS_FILTERS: ('ALL' | Position)[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 
 export const FreeAgencyView: React.FC<FreeAgencyViewProps> = ({
   userTeam,
   players,
+  nflBlacklist = [],
   onSignFreeAgent,
 }) => {
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
@@ -36,6 +38,11 @@ export const FreeAgencyView: React.FC<FreeAgencyViewProps> = ({
   }, [players, posFilter, search, sortBy]);
 
   const openNegotiation = (p: Player) => {
+    const blocked = findBlacklistEntry(p.name, nflBlacklist);
+    if (blocked) {
+      setFeedback(`${p.name} is on the NFL Blacklist and cannot be signed (${blocked.reason}).`);
+      return;
+    }
     setOfferPlayer(p);
     setOfferSalary(p.askingPrice);
     setOfferYears(p.age >= 32 ? 1 : 3);
@@ -51,6 +58,12 @@ export const FreeAgencyView: React.FC<FreeAgencyViewProps> = ({
 
   const submitOffer = () => {
     if (!offerPlayer) return;
+    const blocked = findBlacklistEntry(offerPlayer.name, nflBlacklist);
+    if (blocked) {
+      setFeedback(`${offerPlayer.name} is on the NFL Blacklist and cannot be signed (${blocked.reason}).`);
+      setOfferPlayer(null);
+      return;
+    }
     if (offerSalary > payroll.capSpace) {
       setFeedback(`Insufficient Cap Space: Offer ($${offerSalary.toFixed(1)}M) exceeds available space ($${payroll.capSpace.toFixed(1)}M). Cut or restructure a player first.`);
       return;
@@ -161,9 +174,17 @@ export const FreeAgencyView: React.FC<FreeAgencyViewProps> = ({
               <tbody>
                 {freeAgents.map((p) => {
                   const canAfford = payroll.capSpace >= p.askingPrice;
+                  const blacklistEntry = findBlacklistEntry(p.name, nflBlacklist);
                   return (
                     <tr key={p.id} className="border-b border-white/5 hover:bg-white/[0.02]">
-                      <td className="py-2.5 px-4 font-medium text-white">{p.name}</td>
+                      <td className="py-2.5 px-4 font-medium text-white">
+                        {p.name}
+                        {blacklistEntry && (
+                          <div className="text-[11px] font-normal text-red-400">
+                            NFL Blacklist · {blacklistEntry.reason}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 font-mono-tabular text-xs text-slate-300">{p.position}</td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular text-xs text-slate-400">{p.age}</td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular font-bold text-amber-400">{p.ovr}</td>
@@ -173,17 +194,28 @@ export const FreeAgencyView: React.FC<FreeAgencyViewProps> = ({
                         ${p.askingPrice.toFixed(1)}M
                       </td>
                       <td className="py-2.5 px-4 text-right">
-                        <button
-                          onClick={() => openNegotiation(p)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                            canAfford
-                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                              : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                          }`}
-                        >
-                          <UserPlus className="w-3.5 h-3.5" />
-                          Offer Contract
-                        </button>
+                        {blacklistEntry ? (
+                          <button
+                            disabled
+                            title={blacklistEntry.reason}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-950/40 border border-red-500/30 text-red-300 cursor-not-allowed whitespace-nowrap"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            Blacklisted
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => openNegotiation(p)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                              canAfford
+                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                            }`}
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Offer Contract
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

@@ -21,6 +21,7 @@ import {
   Difficulty,
   GameResultPayload,
   LiveGameBoxEntry,
+  MatchupWeather,
   OffensivePlay,
   Player,
   Position,
@@ -28,11 +29,12 @@ import {
   SavedLiveGameState,
   ScheduledGame,
   Team,
+  WeeklyGameplan,
 } from '../types/nfl';
 import { LOCKER_ROOM_POSTGAME_LOSS_IMAGE, LOCKER_ROOM_POSTGAME_WIN_IMAGE } from '../data/nfl2026Teams';
 import { GameBallTrophySvg } from './LockerRoomView';
 import { audioEngine } from '../utils/audioEngine';
-import { getTeamRoster } from '../utils/franchiseEngine';
+import { getDifficultyLabel, getMatchupWeather, getTeamRoster } from '../utils/franchiseEngine';
 
 interface LiveGameCanvasProps {
   game: ScheduledGame;
@@ -43,8 +45,12 @@ interface LiveGameCanvasProps {
   initialDifficulty: Difficulty;
   leagueMode?: 'NFL' | 'NCAA';
   teamRanks?: Record<string, number>;
+  weather?: MatchupWeather;
+  weeklyGameplan?: WeeklyGameplan;
   savedState?: SavedLiveGameState | null;
   initialResumePrompt?: boolean;
+  updateNotice?: string | null;
+  onClearUpdateNotice?: () => void;
   onSaveLiveState?: (snapshot: SavedLiveGameState) => void;
   onDiscardSavedState?: () => void;
   onDifficultyChange: (d: Difficulty) => void;
@@ -210,73 +216,98 @@ const DIFFICULTY_TUNING: Record<
 > = {
   ROOKIE: {
     label: 'Rookie',
-    rushMult: 0.65,
-    covTightness: 0.65,
-    intChance: 0.01,
-    cpuOffBoost: 0.75,
-    runPursuitMult: 0.35,
-    runBlockHold: 0.01,
-    olRunDrive: 6.50,
-    runBlockRadius: 3.5,
-    tackleRadius: 0.55,
-    carrierBurst: 1.55,
-    brokenTackleChance: 0.85,
-    dbRunDelay: 1.20,
-    lbRunDelay: 0.85,
-    runSummary: 'Extremely easy running and passing. Massive rushing lanes, unstoppable OL push, wide open passing windows, and frequent broken tackles.',
+    rushMult: 0.72,
+    covTightness: 0.74,
+    intChance: 0.018,
+    cpuOffBoost: 0.82,
+    runPursuitMult: 0.56,
+    runBlockHold: 0.05,
+    olRunDrive: 4.4,
+    runBlockRadius: 2.7,
+    tackleRadius: 0.8,
+    carrierBurst: 1.24,
+    brokenTackleChance: 0.48,
+    dbRunDelay: 0.75,
+    lbRunDelay: 0.5,
+    runSummary: 'Entry level. Wide rushing seams, forgiving pass rush, generous catch windows, and extra broken-tackle cushion.',
   },
   PRO: {
     label: 'Pro',
     rushMult: 0.88,
-    covTightness: 0.84,
-    intChance: 0.035,
-    cpuOffBoost: 0.90,
-    runPursuitMult: 0.72,
-    runBlockHold: 0.08,
-    olRunDrive: 3.60,
-    runBlockRadius: 2.35,
-    tackleRadius: 0.95,
-    carrierBurst: 1.20,
-    brokenTackleChance: 0.32,
-    dbRunDelay: 0.55,
-    lbRunDelay: 0.35,
-    runSummary: 'Medium difficulty (Accessible). Balanced running lanes and fair, catchable passing windows.',
+    covTightness: 0.86,
+    intChance: 0.036,
+    cpuOffBoost: 0.92,
+    runPursuitMult: 0.76,
+    runBlockHold: 0.12,
+    olRunDrive: 3.35,
+    runBlockRadius: 2.25,
+    tackleRadius: 0.98,
+    carrierBurst: 1.12,
+    brokenTackleChance: 0.28,
+    dbRunDelay: 0.45,
+    lbRunDelay: 0.28,
+    runSummary: 'Accessible arcade-sim balance with clean running lanes, fair reaction times, and rewarding deep reads.',
   },
   ALL_PRO: {
     label: 'All-Pro',
-    rushMult: 1.02,
-    covTightness: 0.98,
-    intChance: 0.07,
-    cpuOffBoost: 1.02,
+    rushMult: 1.0,
+    covTightness: 0.96,
+    intChance: 0.062,
+    cpuOffBoost: 1.0,
     runPursuitMult: 0.92,
-    runBlockHold: 0.18,
-    olRunDrive: 2.80,
+    runBlockHold: 0.2,
+    olRunDrive: 2.75,
     runBlockRadius: 1.95,
-    tackleRadius: 1.15,
-    carrierBurst: 1.05,
+    tackleRadius: 1.14,
+    carrierBurst: 1.04,
     brokenTackleChance: 0.16,
-    dbRunDelay: 0.30,
-    lbRunDelay: 0.18,
-    runSummary: 'Medium difficulty (Competitive). Authentic NFL simulation balance with realistic windows and disciplined pursuit.',
+    dbRunDelay: 0.26,
+    lbRunDelay: 0.16,
+    runSummary: 'Balanced Simulation Default. Authentic NFL & College physics, disciplined pursuit angles, and realistic tight coverage.',
   },
   ALL_MADDEN: {
     label: 'All-Madden',
-    rushMult: 1.18,
-    covTightness: 1.15,
-    intChance: 0.14,
-    cpuOffBoost: 1.16,
-    runPursuitMult: 1.18,
-    runBlockHold: 0.40,
-    olRunDrive: 1.90,
-    runBlockRadius: 1.60,
-    tackleRadius: 1.45,
-    carrierBurst: 0.90,
-    brokenTackleChance: 0.06,
-    dbRunDelay: 0.04,
-    lbRunDelay: 0.02,
-    runSummary: 'Difficult. Tight defensive boxes, lightning-fast gap fills, fierce pass rush, and disciplined coverage.',
+    rushMult: 1.12,
+    covTightness: 1.08,
+    intChance: 0.095,
+    cpuOffBoost: 1.1,
+    runPursuitMult: 1.1,
+    runBlockHold: 0.32,
+    olRunDrive: 2.15,
+    runBlockRadius: 1.72,
+    tackleRadius: 1.32,
+    carrierBurst: 0.98,
+    brokenTackleChance: 0.08,
+    dbRunDelay: 0.1,
+    lbRunDelay: 0.05,
+    runSummary: 'Championship test. Disciplined gap integrity, fast edge contain, smart coverage jumps, and ruthless AI playcalling.',
   },
 };
+
+const MAX_FG_DISTANCE_YDS = 65;
+
+function getKickSweetHalf(
+  type: 'FG' | 'PAT',
+  dist: number,
+  difficulty: Difficulty,
+  wxKickMod: number
+): number {
+  const base =
+    type === 'PAT'
+      ? difficulty === 'ALL_MADDEN'
+        ? 15
+        : difficulty === 'ALL_PRO'
+          ? 20
+          : 24
+      : difficulty === 'ALL_MADDEN'
+        ? dist >= 52
+          ? 10
+          : 14
+        : dist >= 52
+          ? 15
+          : 22;
+  return Math.max(7, base - wxKickMod);
+}
 
 function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
@@ -442,8 +473,12 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   initialDifficulty,
   leagueMode = 'NFL',
   teamRanks,
+  weather,
+  weeklyGameplan,
   savedState,
   initialResumePrompt = false,
+  updateNotice = null,
+  onClearUpdateNotice,
   onSaveLiveState,
   onDiscardSavedState,
   onDifficultyChange,
@@ -453,6 +488,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   onExitGame,
 }) => {
   const isNcaa = leagueMode === 'NCAA';
+  const activeWeather = useMemo(
+    () => weather ?? getMatchupWeather(homeTeam, game.week, leagueMode),
+    [weather, homeTeam, game.week, leagueMode]
+  );
+  const activeGameplan = useMemo(
+    () => (weeklyGameplan && weeklyGameplan.installedWeek === game.week ? weeklyGameplan : undefined),
+    [weeklyGameplan, game.week]
+  );
   const awayRank = isNcaa ? teamRanks?.[awayTeam.id] ?? awayTeam.apRank ?? null : null;
   const homeRank = isNcaa ? teamRanks?.[homeTeam.id] ?? homeTeam.apRank ?? null : null;
   const resumeData = savedState && savedState.gameId === game.id ? savedState : null;
@@ -483,6 +526,10 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
   const [homeScore, setHomeScore] = useState(resumeData?.homeScore ?? 0);
   const [awayScore, setAwayScore] = useState(resumeData?.awayScore ?? 0);
+  const homeScoreRef = useRef<number>(homeScore);
+  const awayScoreRef = useRef<number>(awayScore);
+  homeScoreRef.current = homeScore;
+  awayScoreRef.current = awayScore;
   const [quarterScores, setQuarterScores] = useState<{ home: number[]; away: number[] }>(
     resumeData?.quarterScores ?? {
       home: [0, 0, 0, 0],
@@ -530,10 +577,15 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   const [postGameTab, setPostGameTab] = useState<'LOCKER_ROOM' | 'BOX_SCORE'>('LOCKER_ROOM');
   const [postGameImgErr, setPostGameImgErr] = useState(false);
 
-  // Kick meter state
+  // Kick meter & 2-point conversion state
   const [kickType, setKickType] = useState<'FG' | 'PAT'>(resumeData?.kickType ?? 'FG');
   const [kickCursor, setKickCursor] = useState(50);
   const kickDirRef = useRef(1);
+  const [isTwoPointTry, setIsTwoPointTry] = useState<boolean>(Boolean(resumeData?.isTwoPointTry));
+  const isTwoPointTryRef = useRef<boolean>(isTwoPointTry);
+  isTwoPointTryRef.current = isTwoPointTry;
+  const scoringLockRef = useRef<boolean>(false);
+  const pendingTdClockBurnRef = useRef<number>(0);
 
   // Box score stats tracked per player
   const boxScoreRef = useRef<Record<string, LiveGameBoxEntry>>(resumeData?.boxScore ?? {});
@@ -563,6 +615,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           pos: p.position,
           passYds: 0,
           passTD: 0,
+          completions: 0,
+          attempts: 0,
           intThrown: 0,
           rushYds: 0,
           rushTD: 0,
@@ -572,6 +626,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           tackles: 0,
           sacks: 0,
           defInt: 0,
+          fumbles: 0,
         };
       }
     });
@@ -644,6 +699,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     setPhase((prev) => {
       const resolved = typeof next === 'function' ? (next as (p: Phase) => Phase)(prev) : next;
       phaseRef.current = resolved;
+      if (resolved === 'KICK_METER' || resolved === 'PAT_CHOICE' || resolved === 'PLAY_CALL') {
+        scoringLockRef.current = false;
+      }
       return resolved;
     });
   }, []);
@@ -687,8 +745,10 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   const addPoints = useCallback(
     (side: 'home' | 'away', pts: number, qtr: number): { home: number[]; away: number[] } => {
       if (side === 'home') {
+        homeScoreRef.current += pts;
         setHomeScore((s) => s + pts);
       } else {
+        awayScoreRef.current += pts;
         setAwayScore((s) => s + pts);
       }
       const prev = quarterScoresRef.current;
@@ -1349,8 +1409,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
       const mvpName = best ? best.name : homeActive[0]?.name ?? 'Team MVP';
       const mvpLine = best
-        ? best.passYds > 0
-          ? `${best.passYds} PASS YDS, ${best.passTD} TD`
+        ? (best.attempts ?? 0) > 0 || best.passYds > 0
+          ? `${best.completions ?? 0}/${best.attempts ?? 0} · ${best.passYds} PASS YDS, ${best.passTD} TD`
           : best.rushYds > best.recYds
             ? `${best.rushYds} RUSH YDS, ${best.rushTD} TD`
             : `${best.rec} REC, ${best.recYds} YDS`
@@ -1939,21 +1999,48 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
 
       if (outcome.type === 'TOUCHDOWN') {
-        audioEngine.playTouchdownHorn();
-        if (isNcaa && quarter >= 7) {
-          // NCAA 3OT+ alternating 2-point conversion shootout (worth 2 pts, no PAT)
+        if (isTwoPointTryRef.current || (isNcaa && quarter >= 7)) {
+          // Live 2-point conversion (after TD or NCAA 3OT+ shootout): always worth 2 pts, no PAT
+          audioEngine.playTouchdownHorn();
+          const wasRegularTwoPt = isTwoPointTryRef.current;
+          isTwoPointTryRef.current = false;
+          setIsTwoPointTry(false);
+
           if (possession === 'home') projectedHome += 2;
           else projectedAway += 2;
           const nextQScores = addPoints(possession, 2, quarter);
           flashBanner(`2-PT CONVERSION GOOD! (+2 ${offTeam.abbr})`, 2100);
-          addLog(`${offTeam.abbr} converts the ${quarter - 4}OT 2-point shootout attempt (+2)!`);
+          addLog(
+            wasRegularTwoPt
+              ? `${offTeam.abbr} converts the 2-point conversion (+2)!`
+              : `${offTeam.abbr} converts the ${quarter - 4}OT 2-point shootout attempt (+2)!`
+          );
+
+          if (isNcaa && quarter >= 5) {
+            scheduleTimer(() => {
+              const ended = advanceNcaaOtPossession(projectedHome, projectedAway, nextQScores);
+              if (!ended) setPhaseSynced('PLAY_CALL');
+            }, 1150);
+            return;
+          }
+
+          const receivingSide: 'home' | 'away' = possession === 'home' ? 'away' : 'home';
+          const burnSecs = pendingTdClockBurnRef.current;
+          pendingTdClockBurnRef.current = 0;
           scheduleTimer(() => {
-            const ended = advanceNcaaOtPossession(projectedHome, projectedAway, nextQScores);
-            if (!ended) setPhaseSynced('PLAY_CALL');
-          }, 1200);
+            const prevQ = quarterRef.current;
+            if (burnSecs > 0) {
+              advanceClockAndQuarter(burnSecs, projectedHome, projectedAway, nextQScores);
+            }
+            const enteredOt = prevQ === 4 && quarterRef.current >= 5;
+            if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
+              beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE');
+            }
+          }, 1150);
           return;
         }
 
+        audioEngine.playTouchdownHorn();
         if (possession === 'home') projectedHome += 6;
         else projectedAway += 6;
         const nextQScores = addPoints(possession, 6, quarter);
@@ -1966,10 +2053,43 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           }, 1500);
           return;
         }
+        pendingTdClockBurnRef.current = livePlaySecs;
         flashBanner(`TOUCHDOWN ${offTeam.abbr}!`, 2400);
         scheduleTimer(() => {
           setPhaseSynced('PAT_CHOICE');
         }, 1200);
+        return;
+      }
+
+      if (isTwoPointTryRef.current) {
+        // Any failed 2-point conversion attempt (incomplete, tackle short, INT, safety) scores 0 and moves on
+        isTwoPointTryRef.current = false;
+        setIsTwoPointTry(false);
+        audioEngine.playWhistle(true);
+        flashBanner('2-PT CONVERSION FAILED! (+0)', 1900);
+        addLog(`${offTeam.abbr}'s 2-point conversion attempt failed.`);
+
+        if (isNcaa && quarter >= 5) {
+          scheduleTimer(() => {
+            const ended = advanceNcaaOtPossession(projectedHome, projectedAway, quarterScoresRef.current);
+            if (!ended) setPhaseSynced('PLAY_CALL');
+          }, 1100);
+          return;
+        }
+
+        const receivingSide: 'home' | 'away' = possession === 'home' ? 'away' : 'home';
+        const burnSecs = pendingTdClockBurnRef.current;
+        pendingTdClockBurnRef.current = 0;
+        scheduleTimer(() => {
+          const prevQ = quarterRef.current;
+          if (burnSecs > 0) {
+            advanceClockAndQuarter(burnSecs, projectedHome, projectedAway, quarterScoresRef.current);
+          }
+          const enteredOt = prevQ === 4 && quarterRef.current >= 5;
+          if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
+            beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE');
+          }
+        }, 1100);
         return;
       }
 
@@ -2118,28 +2238,35 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
       if (!accept) {
         const box = boxScoreRef.current;
-        if (playOutcome.passerId && box[playOutcome.passerId]) {
-          if (playOutcome.type === 'INTERCEPTION') box[playOutcome.passerId].intThrown += 1;
-          else if (playOutcome.type !== 'INCOMPLETE' && !playOutcome.isSack) {
-            box[playOutcome.passerId].passYds += playOutcome.yardsGained;
-            if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.passerId].passTD += 1;
+        const isTwoPtPlay = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
+        if (!isTwoPtPlay) {
+          if (playOutcome.passerId && box[playOutcome.passerId] && !playOutcome.isSack && playOutcome.type !== 'SAFETY') {
+            box[playOutcome.passerId].attempts = (box[playOutcome.passerId].attempts ?? 0) + 1;
+            if (playOutcome.type === 'INTERCEPTION') {
+              box[playOutcome.passerId].intThrown += 1;
+            } else if (playOutcome.type !== 'INCOMPLETE') {
+              box[playOutcome.passerId].completions = (box[playOutcome.passerId].completions ?? 0) + 1;
+              box[playOutcome.passerId].passYds += playOutcome.yardsGained;
+              if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.passerId].passTD += 1;
+            }
           }
-        }
-        if (playOutcome.receiverId && box[playOutcome.receiverId] && playOutcome.type !== 'INCOMPLETE' && playOutcome.type !== 'INTERCEPTION') {
-          box[playOutcome.receiverId].rec += 1;
-          box[playOutcome.receiverId].recYds += playOutcome.yardsGained;
-          if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.receiverId].recTD += 1;
-        }
-        if (playOutcome.runnerId && box[playOutcome.runnerId]) {
-          box[playOutcome.runnerId].rushYds += playOutcome.yardsGained;
-          if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.runnerId].rushTD += 1;
-        }
-        if (playOutcome.tacklerId && box[playOutcome.tacklerId]) {
-          box[playOutcome.tacklerId].tackles += 1;
-          if (playOutcome.isSack) box[playOutcome.tacklerId].sacks += 1;
-        }
-        if (playOutcome.interceptorId && box[playOutcome.interceptorId]) {
-          box[playOutcome.interceptorId].defInt += 1;
+          if (playOutcome.receiverId && box[playOutcome.receiverId] && playOutcome.type !== 'INCOMPLETE' && playOutcome.type !== 'INTERCEPTION') {
+            box[playOutcome.receiverId].rec += 1;
+            box[playOutcome.receiverId].recYds += playOutcome.yardsGained;
+            if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.receiverId].recTD += 1;
+          }
+          if (playOutcome.runnerId && box[playOutcome.runnerId]) {
+            box[playOutcome.runnerId].rushYds += playOutcome.yardsGained;
+            if (playOutcome.type === 'TOUCHDOWN') box[playOutcome.runnerId].rushTD += 1;
+            if (Math.random() < 0.01) box[playOutcome.runnerId].fumbles += 1;
+          }
+          if (playOutcome.tacklerId && box[playOutcome.tacklerId]) {
+            box[playOutcome.tacklerId].tackles += 1;
+            if (playOutcome.isSack) box[playOutcome.tacklerId].sacks += 1;
+          }
+          if (playOutcome.interceptorId && box[playOutcome.interceptorId]) {
+            box[playOutcome.interceptorId].defInt += 1;
+          }
         }
         addLog(`PENALTY DECLINED (${flag.title}) — ${playOutcome.description}`);
         flashBanner('PENALTY DECLINED', 1300);
@@ -2147,9 +2274,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         return;
       }
 
-      // Penalty Accepted -> Apply official NFL enforcement (stats from negated play do not count except dead/turnover wiped!)
+      // Penalty Accepted -> Apply official enforcement
+      const isTwoPtReplay = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
+      const nextSpot = isTwoPtReplay
+        ? flag.foulSide === 'off'
+          ? Math.max(50, ballOn - flag.yards)
+          : enforcedBallOn
+        : enforcedBallOn;
+      const nextDown = isTwoPtReplay ? 4 : enforcedDown;
+      const nextToGo = isTwoPtReplay ? Math.max(1, 100 - nextSpot) : enforcedToGo;
+
       const offendingTeamAbbr = flag.foulSide === 'def' ? defTeam.abbr : offTeam.abbr;
-      const spotText = formatYardLine(enforcedBallOn, offTeam.abbr, defTeam.abbr);
+      const spotText = formatYardLine(nextSpot, offTeam.abbr, defTeam.abbr);
       addLog(
         `PENALTY ACCEPTED: ${flag.title} on ${offendingTeamAbbr} (#${flag.playerJersey} ${flag.playerName}). ${
           flag.isSpotFoul
@@ -2157,19 +2293,19 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             : halfDistanceApplied
               ? 'Half the distance to the goal line'
               : `${flag.yards}-yard penalty`
-        }${flag.autoFirstDown ? ', Automatic First Down!' : '.'}`
+        }${!isTwoPtReplay && flag.autoFirstDown ? ', Automatic First Down!' : '.'}`
       );
       flashBanner(
         `${flag.title.toUpperCase()} · ${flag.isSpotFoul ? 'SPOT FOUL' : `${flag.foulSide === 'def' ? '+' : '-'}${flag.yards} YDS`}`,
         1800
       );
 
-      setBallOn(enforcedBallOn);
-      setDown(enforcedDown);
-      setToGo(enforcedToGo);
+      setBallOn(nextSpot);
+      setDown(nextDown);
+      setToGo(nextToGo);
 
-      if (flag.isDeadBall) {
-        // Pre-snap dead ball foul stops clock (0s burned)
+      if (flag.isDeadBall || isTwoPtReplay) {
+        // Pre-snap dead ball foul or untimed 2-point conversion replay stops clock (0s burned)
         setPhaseSynced('PLAY_CALL');
       } else {
         advanceClockAndQuarter(livePlaySecs, homeScore, awayScore, quarterScoresRef.current);
@@ -2178,6 +2314,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     },
     [
       pendingPenalty,
+      ballOn,
+      quarter,
+      isNcaa,
       addLog,
       defTeam.abbr,
       offTeam.abbr,
@@ -2195,6 +2334,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     (outcome: PlayOutcomeInput) => {
       if (phaseRef.current !== 'LIVE_PLAY') return;
       phaseRef.current = 'PLAY_RESULT';
+      ballRef.current.inAir = false;
+      ballRef.current.z = 0;
       dirtyCanvasRef.current = true;
       const wasKickoff = isKickoffPlayRef.current;
       isKickoffPlayRef.current = false;
@@ -2204,7 +2345,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       const enrichedOutcome: PlayOutcomeInput = { ...outcome, wasKickoff };
       const livePlaySecs = Math.max(3, Math.min(8, Math.round(playElapsedRef.current || 4)));
 
-      // If a penalty flag is down on the field, handle official NFL Accept / Decline rules!
+      // If a penalty flag is down on the field, handle official Accept / Decline rules!
       if (flagged) {
         const enforcing = computeNflPenaltySpot(
           playStartBallOnRef.current,
@@ -2217,11 +2358,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         const decidingSide: 'home' | 'away' =
           flagged.foulSide === 'def' ? possession : possession === 'home' ? 'away' : 'home';
 
-        // Smart NFL Accept/Decline recommendation
+        const isTwoPtPlay = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
+
+        // Smart Accept/Decline recommendation
         let recommendAccept = true;
         if (flagged.foulSide === 'def') {
-          if (outcome.type === 'TOUCHDOWN') recommendAccept = false; // Always keep a TD!
+          if (outcome.type === 'TOUCHDOWN') recommendAccept = false; // Always keep TD or 2-PT conversion!
           else if (
+            !isTwoPtPlay &&
             outcome.type === 'TACKLE' &&
             outcome.newBallOn >= enforcing.newBallOn &&
             outcome.newBallOn - playStartBallOnRef.current >= toGo
@@ -2230,7 +2374,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           }
         } else {
           // Offensive foul: Defense decides
-          if (outcome.type === 'INTERCEPTION' || outcome.type === 'SAFETY') {
+          if (isTwoPtPlay && outcome.type !== 'TOUCHDOWN') {
+            recommendAccept = false; // Defense declines offensive penalty on a failed 2-pt try!
+          } else if (outcome.type === 'INTERCEPTION' || outcome.type === 'SAFETY') {
             recommendAccept = false; // Defense keeps INT or Safety!
           } else if (
             (outcome.type === 'INCOMPLETE' || outcome.type === 'TACKLE') &&
@@ -2242,12 +2388,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         }
 
         const spotStr = formatYardLine(enforcing.newBallOn, offTeam.abbr, defTeam.abbr);
-        const acceptSummary = `${enforcing.newDown === 1 ? '1st' : enforcing.newDown === 2 ? '2nd' : enforcing.newDown === 3 ? '3rd' : '4th'} & ${
-          enforcing.newBallOn + enforcing.newToGo >= 100 ? 'GOAL' : enforcing.newToGo
-        } at ${spotStr}${enforcing.halfDistance ? ' (Half Distance)' : ''}`;
+        const acceptSummary = isTwoPtPlay
+          ? `Replay 2-Pt Try at ${formatYardLine(
+              flagged.foulSide === 'off' ? Math.max(50, ballOn - flagged.yards) : enforcing.newBallOn,
+              offTeam.abbr,
+              defTeam.abbr
+            )}`
+          : `${enforcing.newDown === 1 ? '1st' : enforcing.newDown === 2 ? '2nd' : enforcing.newDown === 3 ? '3rd' : '4th'} & ${
+              enforcing.newBallOn + enforcing.newToGo >= 100 ? 'GOAL' : enforcing.newToGo
+            } at ${spotStr}${enforcing.halfDistance ? ' (Half Distance)' : ''}`;
         const declineSummary =
           outcome.type === 'TOUCHDOWN'
-            ? `${offTeam.abbr} Touchdown (+6 pts)`
+            ? isTwoPtPlay
+              ? `${offTeam.abbr} 2-Pt Conversion Good (+2 pts)`
+              : `${offTeam.abbr} Touchdown (+6 pts)`
             : outcome.type === 'INTERCEPTION'
               ? `${defTeam.abbr} Interception`
               : outcome.description;
@@ -2274,30 +2428,36 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         return;
       }
 
-      // Clean play -> Update Box Score & resolve normally
+      // Clean play -> Update Box Score (skip regular TD/yardage box-score stats on 2-point conversion plays)
+      const isTwoPtPlay = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
       const box = boxScoreRef.current;
-      if (outcome.passerId && box[outcome.passerId]) {
-        if (outcome.type === 'INTERCEPTION') box[outcome.passerId].intThrown += 1;
-        else if (outcome.type !== 'INCOMPLETE' && !outcome.isSack) {
-          box[outcome.passerId].passYds += outcome.yardsGained;
-          if (outcome.type === 'TOUCHDOWN') box[outcome.passerId].passTD += 1;
+      if (!isTwoPtPlay) {
+        if (outcome.passerId && box[outcome.passerId] && !outcome.isSack && outcome.type !== 'SAFETY') {
+          box[outcome.passerId].attempts = (box[outcome.passerId].attempts ?? 0) + 1;
+          if (outcome.type === 'INTERCEPTION') {
+            box[outcome.passerId].intThrown += 1;
+          } else if (outcome.type !== 'INCOMPLETE') {
+            box[outcome.passerId].completions = (box[outcome.passerId].completions ?? 0) + 1;
+            box[outcome.passerId].passYds += outcome.yardsGained;
+            if (outcome.type === 'TOUCHDOWN') box[outcome.passerId].passTD += 1;
+          }
         }
-      }
-      if (outcome.receiverId && box[outcome.receiverId] && outcome.type !== 'INCOMPLETE' && outcome.type !== 'INTERCEPTION') {
-        box[outcome.receiverId].rec += 1;
-        box[outcome.receiverId].recYds += outcome.yardsGained;
-        if (outcome.type === 'TOUCHDOWN') box[outcome.receiverId].recTD += 1;
-      }
-      if (outcome.runnerId && box[outcome.runnerId]) {
-        box[outcome.runnerId].rushYds += outcome.yardsGained;
-        if (outcome.type === 'TOUCHDOWN') box[outcome.runnerId].rushTD += 1;
-      }
-      if (outcome.tacklerId && box[outcome.tacklerId]) {
-        box[outcome.tacklerId].tackles += 1;
-        if (outcome.isSack) box[outcome.tacklerId].sacks += 1;
-      }
-      if (outcome.interceptorId && box[outcome.interceptorId]) {
-        box[outcome.interceptorId].defInt += 1;
+        if (outcome.receiverId && box[outcome.receiverId] && outcome.type !== 'INCOMPLETE' && outcome.type !== 'INTERCEPTION') {
+          box[outcome.receiverId].rec += 1;
+          box[outcome.receiverId].recYds += outcome.yardsGained;
+          if (outcome.type === 'TOUCHDOWN') box[outcome.receiverId].recTD += 1;
+        }
+        if (outcome.runnerId && box[outcome.runnerId]) {
+          box[outcome.runnerId].rushYds += outcome.yardsGained;
+          if (outcome.type === 'TOUCHDOWN') box[outcome.runnerId].rushTD += 1;
+        }
+        if (outcome.tacklerId && box[outcome.tacklerId]) {
+          box[outcome.tacklerId].tackles += 1;
+          if (outcome.isSack) box[outcome.tacklerId].sacks += 1;
+        }
+        if (outcome.interceptorId && box[outcome.interceptorId]) {
+          box[outcome.interceptorId].defInt += 1;
+        }
       }
 
       addLog(outcome.description);
@@ -2413,14 +2573,32 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
 
       if (offPlay.id === 'st_field_goal') {
+        if (isTwoPointTryRef.current || (isNcaa && quarter >= 7)) {
+          const fallbackRun = OFFENSIVE_PLAYBOOK.find((p) => p.category === 'RUN') ?? OFFENSIVE_PLAYBOOK[0];
+          setSelectedOffPlay(fallbackRun);
+          setupFormation(fallbackRun, defPlay, ballOn);
+          setPlayClock(25);
+          setPhaseSynced('PRE_SNAP');
+          return;
+        }
         setKickType('FG');
         if (userOnOffense && controlMode === 'PLAYER') {
+          scoringLockRef.current = false;
           setPhaseSynced('KICK_METER');
           setKickCursor(10);
         } else {
-          // Auto-execute FG
+          // Auto-execute FG with realistic range ceiling (65 yds) and kicker OVR adjustment
           const dist = 100 - ballOn + 17;
-          const makeProb = Math.max(0.25, Math.min(0.96, 1.15 - dist * 0.011));
+          const offRoster = possession === 'home' ? homeActive : awayActive;
+          const kicker = offRoster.find((p) => p.position === 'K');
+          const kOvr = kicker?.ovr ?? 78;
+          const makeProb =
+            dist > MAX_FG_DISTANCE_YDS
+              ? 0
+              : Math.max(
+                  0.08,
+                  Math.min(0.97, 1.18 - dist * 0.012 + (kOvr - 80) * 0.004 - activeWeather.kickMod * 0.01)
+                );
           const good = Math.random() < makeProb;
           executeKickResult('FG', good, dist);
         }
@@ -2441,11 +2619,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ballOn, down, toGo, possession, offTeam.abbr, defTeam.abbr, userOnOffense, controlMode, setupFormation, quarter, otPossessionsDone, homeScore, awayScore, scheduleTimer, setPhaseSynced]
+    [ballOn, down, toGo, possession, offTeam.abbr, defTeam.abbr, userOnOffense, controlMode, setupFormation, quarter, otPossessionsDone, homeScore, awayScore, scheduleTimer, setPhaseSynced, isNcaa, activeWeather.kickMod]
   );
 
   const executeKickResult = useCallback(
     (type: 'FG' | 'PAT', good: boolean, distance: number) => {
+      if (scoringLockRef.current) return;
+      scoringLockRef.current = true;
+      setPhaseSynced('PLAY_RESULT');
       audioEngine.playKick();
 
       // Check Roughing / Running Into the Kicker on Missed FG!
@@ -2485,8 +2666,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               description: `Missed ${distance}-yd FG`,
             },
             livePlaySecs: 5,
-            projectedHome: homeScore,
-            projectedAway: awayScore,
+            projectedHome: homeScoreRef.current,
+            projectedAway: awayScoreRef.current,
             decidingTeamSide: possession,
             recommendAccept: true,
             acceptSummary: `${enf.newDown === 1 ? '1st' : `${down}th`} & ${enf.newToGo} at ${formatYardLine(enf.newBallOn, offTeam.abbr, defTeam.abbr)}`,
@@ -2502,8 +2683,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
 
       const pts = type === 'PAT' ? 1 : 3;
-      let nextHome = homeScore;
-      let nextAway = awayScore;
+      let nextHome = homeScoreRef.current;
+      let nextAway = awayScoreRef.current;
       let updatedQScores = quarterScoresRef.current;
 
       if (good) {
@@ -2511,20 +2692,34 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         else nextAway += pts;
         updatedQScores = addPoints(possession, pts, quarter);
         if (quarter >= 5 && type === 'FG' && !isNcaa) {
+          pendingTdClockBurnRef.current = 0;
           flashBanner(`WALK-OFF FIELD GOAL! ${offTeam.abbr} WINS!`, 2500);
           addLog(`${offTeam.abbr} drills the walk-off ${distance}-yard Field Goal in Overtime to win ${nextAway}–${nextHome}!`);
           scheduleTimer(() => finishMatch(nextHome, nextAway, updatedQScores, true), 1300);
           return;
         }
-        flashBanner(type === 'PAT' ? 'EXTRA POINT GOOD!' : `FIELD GOAL GOOD (${distance} YDS)!`, 1900);
-        addLog(`${offTeam.abbr} converts the ${distance}-yard ${type === 'PAT' ? 'PAT' : 'Field Goal'} (+${pts}).`);
+        flashBanner(type === 'PAT' ? 'EXTRA POINT GOOD! (+1)' : `FIELD GOAL GOOD! (${distance} YDS · +3)`, 1900);
+        addLog(`${offTeam.abbr} converts the ${distance}-yard ${type === 'PAT' ? 'Extra Point (PAT)' : 'Field Goal'} (+${pts}).`);
       } else {
-        flashBanner(type === 'PAT' ? 'PAT NO GOOD!' : `WIDE RIGHT! (${distance} YDS)`, 1900);
-        addLog(`${offTeam.abbr} misses the ${distance}-yard ${type === 'PAT' ? 'PAT' : 'Field Goal'}.`);
+        const isTooLong = type === 'FG' && distance > MAX_FG_DISTANCE_YDS;
+        flashBanner(
+          type === 'PAT'
+            ? 'EXTRA POINT NO GOOD!'
+            : isTooLong
+              ? `SHORT OF CROSSBAR! (${distance} YDS)`
+              : `FIELD GOAL NO GOOD! (${distance} YDS)`,
+          1900
+        );
+        addLog(
+          `${offTeam.abbr} misses the ${distance}-yard ${
+            type === 'PAT' ? 'Extra Point (PAT)' : isTooLong ? 'Field Goal (short — outside 65-yd range)' : 'Field Goal'
+          }.`
+        );
       }
 
       // NCAA Overtime: any FG attempt (good or miss) or PAT finishes that team's OT possession!
       if (isNcaa && quarter >= 5) {
+        pendingTdClockBurnRef.current = 0;
         scheduleTimer(() => {
           const ended = advanceNcaaOtPossession(nextHome, nextAway, updatedQScores);
           if (!ended) setPhaseSynced('PLAY_CALL');
@@ -2549,11 +2744,13 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         return;
       }
 
-      // Made Field Goal or Extra Point (good or missed PAT) -> Scoring team kicks off unless Q4 expired into OT!
+      // Made Field Goal or Extra Point (good or missed PAT) -> apply any pending TD clock burn before deciding Halftime/Q4/Kickoff
+      const burnSecs = type === 'PAT' ? pendingTdClockBurnRef.current : 5;
+      if (type === 'PAT') pendingTdClockBurnRef.current = 0;
       scheduleTimer(() => {
         const prevQ = quarterRef.current;
-        if (type === 'FG') {
-          advanceClockAndQuarter(5, nextHome, nextAway, updatedQScores);
+        if (burnSecs > 0) {
+          advanceClockAndQuarter(burnSecs, nextHome, nextAway, updatedQScores);
         }
         const enteredOt = prevQ === 4 && quarterRef.current >= 5;
         if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
@@ -2627,7 +2824,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
 
         let offChoice: OffensivePlay;
         const fgDist = 100 - ballOn + 17;
-        if (down === 4) {
+        const isTwoPtShootout = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
+        if (isTwoPtShootout) {
+          const goalPool = [...runPlays, ...shortPasses];
+          offChoice = goalPool[Math.floor(Math.random() * goalPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
+        } else if (down === 4) {
           if (fgDist <= 56 && (clockSeconds < 40 || quarter < 4 || Math.abs(homeScore - awayScore) <= 3 || toGo > 3)) {
             offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal')!;
           } else if (ballOn < 60) {
@@ -2666,9 +2867,15 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     passThrowTimeRef.current = playElapsedRef.current;
     audioEngine.playPass();
 
-    // Lead the receiver slightly along velocity
-    const leadX = clampFieldX(receiver.x + receiver.vx * 0.44);
-    const leadY = Math.max(2, Math.min(FIELD_WID - 2, receiver.y + receiver.vy * 0.44));
+    // Lead the receiver cleanly along current route vector (damped if nearing route stop)
+    const rawDist = Math.hypot(receiver.x - qb.x, receiver.y - qb.y);
+    const estDur = Math.max(0.28, Math.min(0.95, rawDist / 34));
+    const atRouteEnd =
+      Boolean(receiver.waypoints && (receiver.waypointIdx ?? 0) >= receiver.waypoints.length - 1) &&
+      Math.hypot(receiver.vx, receiver.vy) < 0.8;
+    const leadSecs = atRouteEnd ? 0.12 : Math.min(0.46, estDur * 0.58);
+    const leadX = Math.max(1.5, Math.min(118.5, receiver.x + receiver.vx * leadSecs));
+    const leadY = Math.max(2.2, Math.min(FIELD_WID - 2.2, receiver.y + receiver.vy * leadSecs));
     const dist = Math.hypot(leadX - qb.x, leadY - qb.y);
 
     ballRef.current = {
@@ -2686,6 +2893,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       targetEntityId: receiver.id,
       passerId: qb.playerId,
     };
+    dirtyCanvasRef.current = true;
   }, [selectedOffPlay.category]);
 
   // Snap ball from PRE_SNAP (includes pre-snap False Start / Offside flag check)
@@ -2845,6 +3053,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     resolvePlayOutcome,
     flashBanner,
     isNcaa,
+    weather: activeWeather,
+    weeklyGameplan: activeGameplan,
     isBowlGame: Boolean(game.isBowlGame),
     isCfpPlayoff: Boolean(game.isCfpPlayoff),
     isConferenceChampionship: Boolean(game.isConferenceChampionship),
@@ -2880,6 +3090,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     resolvePlayOutcome,
     flashBanner,
     isNcaa,
+    weather: activeWeather,
+    weeklyGameplan: activeGameplan,
     isBowlGame: Boolean(game.isBowlGame),
     isCfpPlayoff: Boolean(game.isCfpPlayoff),
     isConferenceChampionship: Boolean(game.isConferenceChampionship),
@@ -2904,25 +3116,35 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     if (phase !== 'PAT_CHOICE' || showResumePrompt) return;
     if (controlMode !== 'COACH' && userOnOffense) return;
     const id = scheduleTimer(() => {
-      if (phaseRef.current !== 'PAT_CHOICE') return;
+      if (phaseRef.current !== 'PAT_CHOICE' || scoringLockRef.current) return;
       const mustGoForTwo = isNcaa && quarter >= 6;
-      const wantsTwo = mustGoForTwo || Math.abs(homeScore - awayScore) === 2;
+      const margin = homeScoreRef.current - awayScoreRef.current;
+      const offLead = possession === 'home' ? margin : -margin;
+      const wantsTwo =
+        mustGoForTwo ||
+        offLead === -2 ||
+        offLead === -5 ||
+        offLead === 2 ||
+        (quarter === 4 && clockSeconds <= 120 && offLead === -1);
       if (wantsTwo) {
+        scoringLockRef.current = true;
+        setPhaseSynced('PLAY_RESULT');
         const success = Math.random() < 0.48;
-        let nextH = homeScore;
-        let nextA = awayScore;
+        let nextH = homeScoreRef.current;
+        let nextA = awayScoreRef.current;
         let updatedQ = quarterScoresRef.current;
         if (success) {
           if (possession === 'home') nextH += 2;
           else nextA += 2;
           updatedQ = addPoints(possession, 2, quarter);
-          flashBanner('2-PT CONVERSION GOOD!', 1800);
-          addLog(`${offTeam.abbr} converts the 2-point try!`);
+          flashBanner('2-PT CONVERSION GOOD! (+2)', 1800);
+          addLog(`${offTeam.abbr} converts the 2-point conversion (+2)!`);
         } else {
-          flashBanner('2-PT TRY FAILED', 1800);
+          flashBanner('2-PT CONVERSION FAILED! (+0)', 1800);
           addLog(`${offTeam.abbr} fails the 2-point conversion.`);
         }
         if (isNcaa && quarter >= 5) {
+          pendingTdClockBurnRef.current = 0;
           scheduleTimer(() => {
             const ended = advanceNcaaOtPossession(nextH, nextA, updatedQ);
             if (!ended) setPhaseSynced('PLAY_CALL');
@@ -2930,7 +3152,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           return;
         }
         const receivingSide: 'home' | 'away' = possession === 'home' ? 'away' : 'home';
-        scheduleTimer(() => beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE'), 950);
+        const burnSecs = pendingTdClockBurnRef.current;
+        pendingTdClockBurnRef.current = 0;
+        scheduleTimer(() => {
+          const prevQ = quarterRef.current;
+          if (burnSecs > 0) {
+            advanceClockAndQuarter(burnSecs, nextH, nextA, updatedQ);
+          }
+          const enteredOt = prevQ === 4 && quarterRef.current >= 5;
+          if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
+            beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE');
+          }
+        }, 950);
       } else {
         executeKickResult('PAT', Math.random() < (isNcaa ? 0.96 : 0.94), isNcaa ? 20 : 33);
       }
@@ -2943,8 +3176,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     userOnOffense,
     isNcaa,
     quarter,
-    homeScore,
-    awayScore,
+    clockSeconds,
     possession,
     offTeam.abbr,
     scheduleTimer,
@@ -2952,6 +3184,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     flashBanner,
     addLog,
     advanceNcaaOtPossession,
+    advanceClockAndQuarter,
     setPhaseSynced,
     beginKickoff,
     executeKickResult,
@@ -2982,7 +3215,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         else if (phaseRef.current === 'KICK_METER') {
           const dist = cfg.kickType === 'PAT' ? (cfg.isNcaa ? 20 : 33) : 100 - cfg.ballOn + 17;
           const accuracyError = Math.abs(cfg.kickCursor - 50);
-          const good = accuracyError <= (cfg.difficulty === 'ALL_MADDEN' ? 14 : 22) && dist <= 62;
+          const sweetSpot = getKickSweetHalf(
+            cfg.kickType,
+            dist,
+            cfg.difficulty,
+            cfg.weather?.kickMod ?? 0
+          );
+          const inRange = cfg.kickType === 'PAT' || dist <= MAX_FG_DISTANCE_YDS;
+          const good = accuracyError <= sweetSpot && inRange;
           cfg.executeKickResult(cfg.kickType, good, dist);
         }
       }
@@ -3065,22 +3305,50 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           activeFlagRef.current.progress = Math.min(1, activeFlagRef.current.progress + dt / 0.42);
         }
 
-        // Side-aware balanced difficulty multipliers (User Offense vs User Defense / Coach Sim)
+        // Side-aware balanced difficulty multipliers (User Offense vs User Defense / Coach Sim) + Weekly Gameplan & Weather
         const scaleDefenseToDiff = cfg.userOnOffense && cfg.controlMode === 'PLAYER';
         const isMovieTrick = Boolean(cfg.selectedOffPlay.isMoviePlay);
-        const defRushMult = scaleDefenseToDiff
-          ? tuning.rushMult
-          : cfg.difficulty === 'ROOKIE'
-            ? 1.03
-            : 0.98;
-        const defCovMult = (scaleDefenseToDiff ? tuning.covTightness : 0.97) * (isMovieTrick ? 0.9 : 1);
-        const defPursuitMult = scaleDefenseToDiff ? tuning.runPursuitMult : 0.94;
+        const gp = cfg.isUserInGame ? cfg.weeklyGameplan : undefined;
+        const userOffScheme = cfg.userOnOffense ? gp?.offEmphasis : undefined;
+        const userDefScheme = !cfg.userOnOffense ? gp?.defEmphasis : undefined;
+        const wxFootFactor =
+          cfg.weather?.condition === 'Snow' ? 0.96 : cfg.weather?.condition === 'Rain' ? 0.98 : 1.0;
+        const gpAirRaidBoost = userOffScheme === 'AIR_RAID' ? 1.045 : 1.0;
+        const gpPlayActionBoost =
+          userOffScheme === 'PLAY_ACTION' &&
+          (cfg.selectedOffPlay.id.includes('pa_') || cfg.selectedOffPlay.category === 'MEDIUM_PASS')
+            ? 1.055
+            : 1.0;
+        const gpRunBurst = userOffScheme === 'SMASHMOUTH' ? 1.045 : 1.0;
+        const gpOlRunBoost = userOffScheme === 'SMASHMOUTH' ? 1.08 : 1.0;
+        const gpDefRush = userDefScheme === 'BLITZ_PRESSURE' ? 1.07 : 1.0;
+        const gpDefCov = userDefScheme === 'NO_FLY_ZONE' ? 1.06 : 1.0;
+        const gpDefPursuit = userDefScheme === 'RUN_WALL' ? 1.07 : 1.0;
+
+        const defRushMult =
+          (scaleDefenseToDiff
+            ? tuning.rushMult
+            : cfg.difficulty === 'ROOKIE'
+              ? 1.03
+              : 0.98) * gpDefRush;
+        const defCovMult =
+          (scaleDefenseToDiff ? tuning.covTightness : 0.97) *
+          (isMovieTrick ? 0.9 : 1) *
+          gpDefCov;
+        const defPursuitMult =
+          (scaleDefenseToDiff ? tuning.runPursuitMult : 0.94) *
+          gpDefPursuit *
+          wxFootFactor;
         const defBlockHold = scaleDefenseToDiff ? tuning.runBlockHold : 0.24;
         const defDbRunDelay = (scaleDefenseToDiff ? tuning.dbRunDelay : 0.16) + (isMovieTrick ? 0.55 : 0);
         const defLbRunDelay = (scaleDefenseToDiff ? tuning.lbRunDelay : 0.14) + (isMovieTrick ? 0.55 : 0);
-        const olRunDrive = scaleDefenseToDiff ? tuning.olRunDrive : 2.55;
+        const olRunDrive = (scaleDefenseToDiff ? tuning.olRunDrive : 2.55) * gpOlRunBoost;
         const runBlockRadius = scaleDefenseToDiff ? tuning.runBlockRadius : 1.85;
-        const offCarrierBurst = (scaleDefenseToDiff ? tuning.carrierBurst : tuning.cpuOffBoost) * (isMovieTrick ? 1.08 : 1);
+        const offCarrierBurst =
+          (scaleDefenseToDiff ? tuning.carrierBurst : tuning.cpuOffBoost) *
+          (isMovieTrick ? 1.08 : 1) *
+          gpRunBurst *
+          wxFootFactor;
         const offBreakOddsBase = scaleDefenseToDiff
           ? tuning.brokenTackleChance
           : Math.max(0.05, (tuning.cpuOffBoost - 0.72) * 0.52);
@@ -3425,11 +3693,12 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             const dx = wp.x - ent.x;
             const dy = wp.y - ent.y;
             const dist = Math.hypot(dx, dy);
+            const routeRate = ent.spd * gpAirRaidBoost * gpPlayActionBoost * wxFootFactor;
             if (dist < 1.2 && wpIdx < ent.waypoints.length - 1) {
               ent.waypointIdx = wpIdx + 1;
             } else if (dist > 0.4) {
-              ent.vx = (dx / dist) * ent.spd;
-              ent.vy = (dy / dist) * ent.spd;
+              ent.vx = (dx / dist) * routeRate;
+              ent.vy = (dy / dist) * routeRate;
               ent.x += ent.vx * dt;
               ent.y = Math.max(1.5, Math.min(FIELD_WID - 1.5, ent.y + ent.vy * dt));
             } else {
@@ -3659,7 +3928,9 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           const p = Math.min(1, ball.progress);
           ball.x = ball.startX + (ball.targetX - ball.startX) * p;
           ball.y = ball.startY + (ball.targetY - ball.startY) * p;
-          ball.z = Math.sin(p * Math.PI) * 6.5;
+          const passAirDist = Math.hypot(ball.targetX - ball.startX, ball.targetY - ball.startY);
+          const peakArc = Math.min(7.2, Math.max(2.6, passAirDist * 0.17));
+          ball.z = Math.sin(p * Math.PI) * peakArc;
 
           if (p >= 1) {
             ball.inAir = false;
@@ -3759,6 +4030,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               }
 
               target.hasBall = true;
+              ball.x = target.x;
+              ball.y = target.y;
               const passTd = dir === 1 ? target.x >= 110 : target.x <= 10;
               if (passTd) {
                 const yds = Math.round(100 - playStartBallOnRef.current);
@@ -3975,9 +4248,11 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         }
       }
 
-      // ================= RENDER CANVAS (only when live or dirty) =================
+      // ================= RENDER CANVAS (only when live, snowing/raining on field, or dirty) =================
       const canvas = canvasRef.current;
-      if (canvas && (curPhase === 'LIVE_PLAY' || dirtyCanvasRef.current)) {
+      const wxCond = cfg.weather?.condition ?? 'Clear';
+      const hasAnimatedWeather = wxCond === 'Rain' || wxCond === 'Snow';
+      if (canvas && (curPhase === 'LIVE_PLAY' || dirtyCanvasRef.current || (hasAnimatedWeather && curPhase === 'PRE_SNAP'))) {
         dirtyCanvasRef.current = false;
         const ctx = canvas.getContext('2d');
         if (ctx) {
@@ -3986,9 +4261,16 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           const scaleX = W / FIELD_LEN;
           const scaleY = H / FIELD_WID;
 
-          // Madden 27 Multi-Tone Mowed Turf Stripes
+          // Madden 27 Multi-Tone Mowed Turf Stripes (lightly frosted in Snow)
           for (let yd = 0; yd < 100; yd += 5) {
-            ctx.fillStyle = (yd / 5) % 2 === 0 ? '#114A27' : '#165E33';
+            ctx.fillStyle =
+              wxCond === 'Snow'
+                ? (yd / 5) % 2 === 0
+                  ? '#1A4B34'
+                  : '#205B3F'
+                : (yd / 5) % 2 === 0
+                  ? '#114A27'
+                  : '#165E33';
             ctx.fillRect((10 + yd) * scaleX, 0, 5 * scaleX + 0.5, H);
           }
 
@@ -4283,13 +4565,14 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
               !passThrownRef.current &&
               ent.routeKey
             ) {
+              const badgeY = py < 30 ? py + 22 : py - 22;
               ctx.fillStyle = '#F59E0B';
               ctx.beginPath();
-              ctx.arc(px, py - 24, 7, 0, Math.PI * 2);
+              ctx.arc(px, badgeY, 7, 0, Math.PI * 2);
               ctx.fill();
               ctx.font = '700 9px "JetBrains Mono", monospace';
               ctx.fillStyle = '#0B0F17';
-              ctx.fillText(ent.routeKey, px, py - 23.5);
+              ctx.fillText(ent.routeKey, px, badgeY + 0.5);
             }
           }
 
@@ -4361,22 +4644,149 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             ctx.fillText('FLAG', fx, fy + 16);
           }
 
-          // Draw Football
-          const bx = ball.x * scaleX;
-          const by = ball.y * scaleY - ball.z * 3.2;
+          // Draw Football (Prolate rotated leather ball along flight arc, tucked at hip when carried)
+          const carrierEnt = !ball.inAir ? entities.find((e) => e.hasBall) : undefined;
+          const ballDir = playDirRef.current;
+
           if (ball.inAir) {
-            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            const p = Math.max(0, Math.min(1, ball.progress));
+            const sx = ball.startX * scaleX;
+            const sy = ball.startY * scaleY;
+            const tx = ball.targetX * scaleX;
+            const ty = ball.targetY * scaleY;
+            const passDistYds = Math.hypot(ball.targetX - ball.startX, ball.targetY - ball.startY);
+            const arcPeakYds = ball.isKick
+              ? (ball.duration < 1.1 ? 3.2 : 10.5)
+              : Math.min(7.2, Math.max(2.6, passDistYds * 0.17));
+            const arcLiftPx = arcPeakYds * 2.8;
+
+            // Subtle target landing ring + remaining flight trail for passes
+            if (!ball.isKick) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(253, 230, 138, 0.35)';
+              ctx.lineWidth = 1.4;
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(ball.x * scaleX, Math.max(9, Math.min(H - 9, ball.y * scaleY - ball.z * 2.8)));
+              ctx.lineTo(tx, ty);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(tx, ty, 7.5 + (1 - p) * 5, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Ground shadow beneath airborne ball
+            const groundX = ball.x * scaleX;
+            const groundY = Math.min(H - 4, ball.y * scaleY + 4);
+            const shadowScale = Math.max(0.55, 1 - ball.z * 0.045);
+            ctx.fillStyle = `rgba(0,0,0,${(0.38 * shadowScale).toFixed(2)})`;
             ctx.beginPath();
-            ctx.ellipse(ball.x * scaleX, ball.y * scaleY + 4, 5, 3, 0, 0, Math.PI * 2);
+            ctx.ellipse(groundX, groundY, 6 * shadowScale, 3.2 * shadowScale, 0, 0, Math.PI * 2);
             ctx.fill();
+
+            // Screen-space tangent angle following the parabolic arc
+            const dxScreen = tx - sx;
+            const dyScreen = ty - sy - Math.cos(p * Math.PI) * Math.PI * arcLiftPx * 0.38;
+            const angle = Math.hypot(dxScreen, dyScreen) > 1 ? Math.atan2(dyScreen, dxScreen) : 0;
+            const bx = ball.x * scaleX;
+            const by = Math.max(9, Math.min(H - 9, ball.y * scaleY - ball.z * 2.8));
+            const altScale = 1 + ball.z * 0.045;
+
+            ctx.save();
+            ctx.translate(bx, by);
+            ctx.rotate(angle);
+            ctx.scale(altScale, altScale);
+
+            // Tapered prolate leather football silhouette
+            ctx.fillStyle = '#9A4312';
+            ctx.strokeStyle = '#FDE68A';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(-7.2, 0);
+            ctx.quadraticCurveTo(0, -4.8, 7.2, 0);
+            ctx.quadraticCurveTo(0, 4.8, -7.2, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // White end-stripes + center laces
+            ctx.strokeStyle = '#F8FAFC';
+            ctx.lineWidth = 1.05;
+            ctx.beginPath();
+            ctx.moveTo(-3.8, -2.5);
+            ctx.lineTo(-3.8, 2.5);
+            ctx.moveTo(3.8, -2.5);
+            ctx.lineTo(3.8, 2.5);
+            // Main seam + 3 laces
+            ctx.moveTo(-2.1, 0);
+            ctx.lineTo(2.1, 0);
+            ctx.moveTo(-1.3, -1.1);
+            ctx.lineTo(-1.3, 1.1);
+            ctx.moveTo(0, -1.1);
+            ctx.lineTo(0, 1.1);
+            ctx.moveTo(1.3, -1.1);
+            ctx.lineTo(1.3, 1.1);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            // Tucked cleanly at carrier's arm/hip (never obscuring helmet jersey number) or resting on turf
+            const bx = carrierEnt
+              ? carrierEnt.x * scaleX + ballDir * 7.5
+              : ball.x * scaleX;
+            const by = carrierEnt
+              ? Math.max(8, Math.min(H - 8, carrierEnt.y * scaleY + 3.5))
+              : Math.max(8, Math.min(H - 8, ball.y * scaleY));
+            ctx.save();
+            ctx.translate(bx, by);
+            ctx.rotate(carrierEnt ? ballDir * 0.35 : 0);
+            ctx.fillStyle = '#92400E';
+            ctx.strokeStyle = '#FDE68A';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(-5.8, 0);
+            ctx.quadraticCurveTo(0, -3.6, 5.8, 0);
+            ctx.quadraticCurveTo(0, 3.6, -5.8, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = '#F8FAFC';
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(-1.6, 0);
+            ctx.lineTo(1.6, 0);
+            ctx.stroke();
+            ctx.restore();
           }
-          ctx.fillStyle = '#92400E';
-          ctx.strokeStyle = '#FDE68A';
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.ellipse(bx, by, 6 + ball.z * 0.35, 3.8 + ball.z * 0.2, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+
+          // Live Stadium Weather Particles (Rain / Snow)
+          if (wxCond === 'Rain') {
+            ctx.strokeStyle = 'rgba(186, 230, 253, 0.24)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            const phaseOffset = now * 0.45;
+            for (let p = 0; p < 55; p++) {
+              const rx = ((p * 97 + phaseOffset * 0.35) % (W + 40)) - 20;
+              const ry = ((p * 61 + phaseOffset * 1.1) % (H + 30)) - 15;
+              ctx.moveTo(rx, ry);
+              ctx.lineTo(rx - 5, ry + 14);
+            }
+            ctx.stroke();
+          } else if (wxCond === 'Snow') {
+            ctx.fillStyle = 'rgba(241, 245, 249, 0.48)';
+            const phaseOffset = now * 0.08;
+            for (let p = 0; p < 48; p++) {
+              const sx = (p * 113 + Math.sin(now * 0.002 + p) * 18 + phaseOffset * 0.4) % W;
+              const sy = (p * 73 + phaseOffset * (0.9 + (p % 3) * 0.25)) % H;
+              const rad = p % 3 === 0 ? 2.2 : 1.5;
+              ctx.beginPath();
+              ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
         }
       }
 
@@ -4400,8 +4810,26 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     const qA = [...quarterScores.away];
 
     for (let q = quarter; q <= 4; q++) {
-      const addH = Math.random() < 0.45 + (hOvr - aOvr) * 0.01 ? (Math.random() < 0.65 ? 7 : 3) : 0;
-      const addA = Math.random() < 0.45 + (aOvr - hOvr) * 0.01 ? (Math.random() < 0.65 ? 7 : 3) : 0;
+      const addH =
+        Math.random() < 0.45 + (hOvr - aOvr) * 0.01
+          ? Math.random() < 0.65
+            ? Math.random() < 0.12
+              ? 8
+              : Math.random() < 0.06
+                ? 6
+                : 7
+            : 3
+          : 0;
+      const addA =
+        Math.random() < 0.45 + (aOvr - hOvr) * 0.01
+          ? Math.random() < 0.65
+            ? Math.random() < 0.12
+              ? 8
+              : Math.random() < 0.06
+                ? 6
+                : 7
+            : 3
+          : 0;
       qH[q - 1] = (qH[q - 1] || 0) + addH;
       qA[q - 1] = (qA[q - 1] || 0) + addA;
       h += addH;
@@ -4450,10 +4878,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   // Keep field formation synced to current yard line, possession, and quarter direction when entering PLAY_CALL
   useEffect(() => {
     if (phase === 'PLAY_CALL' && !showResumePrompt) {
-      if (userOnOffense && down === 4) {
+      const isTwoPtSituation = isTwoPointTry || (isNcaa && quarter >= 7);
+      if (userOnOffense && isTwoPtSituation) {
+        const goalPlay =
+          selectedOffPlay.category === 'SPECIAL_TEAMS'
+            ? OFFENSIVE_PLAYBOOK.find((p) => p.category === 'RUN') ?? OFFENSIVE_PLAYBOOK[0]
+            : selectedOffPlay;
+        if (goalPlay.id !== selectedOffPlay.id) setSelectedOffPlay(goalPlay);
+        setupFormation(goalPlay, selectedDefPlay, ballOn);
+      } else if (userOnOffense && down === 4) {
         const fgDist = 100 - ballOn + 17;
         const autoPlay =
-          fgDist <= 50
+          fgDist <= 52
             ? OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal') ?? OFFENSIVE_PLAYBOOK[0]
             : OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt') ?? OFFENSIVE_PLAYBOOK[0];
         setSelectedOffPlay(autoPlay);
@@ -4463,7 +4899,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, possession, quarter, ballOn, showResumePrompt, down, userOnOffense]);
+  }, [phase, possession, quarter, ballOn, showResumePrompt, down, userOnOffense, isTwoPointTry]);
 
   // Continuously persist live game progress so any game stoppage/reload/edit can resume seamlessly
   const buildSnapshot = useCallback((): SavedLiveGameState => {
@@ -4499,6 +4935,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
       selectedOffPlayId: selectedOffPlay.id,
       selectedDefPlayId: selectedDefPlay.id,
       kickType,
+      isTwoPointTry,
       playLog,
       boxScore: boxScoreRef.current,
       savedAt: Date.now(),
@@ -4524,14 +4961,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     awayTimeouts,
     otFirstTeam,
     otPossessionsDone,
-    selectedOffPlay.id,
-    selectedDefPlay.id,
-    kickType,
-    playLog,
-  ]);
+      selectedOffPlay.id,
+      selectedDefPlay.id,
+      kickType,
+      isTwoPointTry,
+      playLog,
+    ]
+  );
 
   const buildSnapshotRef = useRef<() => SavedLiveGameState>(() => buildSnapshot());
   buildSnapshotRef.current = buildSnapshot;
+
+  useEffect(() => {
+    setDifficulty(initialDifficulty);
+  }, [initialDifficulty]);
 
   useEffect(() => {
     if (!onSaveLiveState) return;
@@ -4545,7 +4988,59 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
     ) {
       onSaveLiveState(buildSnapshotRef.current());
     }
-  }, [onSaveLiveState, phase, homeTimeouts, awayTimeouts]);
+  }, [
+    onSaveLiveState,
+    phase,
+    quarter,
+    homeScore,
+    awayScore,
+    possession,
+    ballOn,
+    down,
+    toGo,
+    homeTimeouts,
+    awayTimeouts,
+    kickType,
+    isTwoPointTry,
+  ]);
+
+  useEffect(() => {
+    if (!onSaveLiveState) return;
+    const flushLiveSnapshot = () => {
+      if (phaseRef.current !== 'PRE_GAME' && phaseRef.current !== 'GAME_OVER') {
+        onSaveLiveState(buildSnapshotRef.current());
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushLiveSnapshot();
+    };
+    window.addEventListener('beforeunload', flushLiveSnapshot);
+    window.addEventListener('pagehide', flushLiveSnapshot);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      flushLiveSnapshot();
+      window.removeEventListener('beforeunload', flushLiveSnapshot);
+      window.removeEventListener('pagehide', flushLiveSnapshot);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [onSaveLiveState]);
+
+  useEffect(() => {
+    if (initialResumePrompt && phaseRef.current !== 'PRE_GAME' && phaseRef.current !== 'GAME_OVER') {
+      clearAllTimers();
+      if (
+        phaseRef.current === 'LIVE_PLAY' ||
+        phaseRef.current === 'PLAY_RESULT' ||
+        phaseRef.current === 'PENALTY_CALL'
+      ) {
+        setPhaseSynced('PLAY_CALL');
+      }
+      if (onSaveLiveState) {
+        onSaveLiveState(buildSnapshotRef.current());
+      }
+      setShowResumePrompt(true);
+    }
+  }, [initialResumePrompt, onSaveLiveState]);
 
   // Start match from PRE_GAME with opening kickoff (Home kicks to Away)
   const startKickoff = () => {
@@ -4607,7 +5102,15 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
   };
 
   const boxEntries = Object.values(boxScoreRef.current).filter(
-    (e) => e.passYds > 0 || e.rushYds !== 0 || e.rec > 0 || e.tackles > 0 || e.sacks > 0 || e.defInt > 0
+    (e) =>
+      (e.attempts ?? 0) > 0 ||
+      e.passYds > 0 ||
+      e.intThrown > 0 ||
+      e.rushYds !== 0 ||
+      e.rec > 0 ||
+      e.tackles > 0 ||
+      e.sacks > 0 ||
+      e.defInt > 0
   );
 
   return (
@@ -4680,9 +5183,13 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 <>
                   KICKOFF <span className="mx-1 text-slate-600">·</span> {defTeam.abbr} KICKS TO {offTeam.abbr}
                 </>
+              ) : isTwoPointTry ? (
+                <>
+                  2-PT CONVERSION TRY <span className="mx-1 text-slate-600">·</span> {formatYardLine(ballOn, offTeam.abbr, defTeam.abbr)}
+                </>
               ) : isNcaa && quarter >= 7 ? (
                 <>
-                  2-PT SHOOTOUT <span className="mx-1 text-slate-600">·</span> 3-YD LINE
+                  2-PT SHOOTOUT <span className="mx-1 text-slate-600">·</span> {formatYardLine(ballOn, offTeam.abbr, defTeam.abbr)}
                 </>
               ) : (
                 <>
@@ -4744,10 +5251,20 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         {/* Utility Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#111824] text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-slate-400 hidden sm:inline">
+            <span className="text-slate-400 hidden sm:inline tabular-nums">
               {game.roundName ? game.roundName : `Week ${game.week}`}
               <span className="mx-1.5">·</span>
               {homeTeam.stadium.name}
+              <span className="mx-1.5">·</span>
+              <span className="text-sky-300 font-medium">{activeWeather.label}</span>
+              {activeGameplan && isUserInGame ? (
+                <>
+                  <span className="mx-1.5">·</span>
+                  <span className="text-emerald-300 font-medium">
+                    {activeGameplan.offEmphasis.replace('_', ' ')} / {activeGameplan.defEmphasis.replace(/_/g, ' ')}
+                  </span>
+                </>
+              ) : null}
             </span>
             <div className="flex items-center gap-0.5 bg-[#0B0F17] p-0.5 rounded-md border border-white/10">
               {(['ROOKIE', 'PRO', 'ALL_PRO', 'ALL_MADDEN'] as Difficulty[]).map((d) => (
@@ -4765,9 +5282,22 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {DIFFICULTY_TUNING[d].label}
+                  {getDifficultyLabel(d, leagueMode)}
                 </button>
               ))}
+              {difficulty !== 'ALL_PRO' && (
+                <button
+                  onClick={() => {
+                    setDifficulty('ALL_PRO');
+                    onDifficultyChange('ALL_PRO');
+                    flashBanner(`PRESET RESET: ${getDifficultyLabel('ALL_PRO', leagueMode).toUpperCase()}`, 1200);
+                  }}
+                  title="Reset gameplay preset to balanced simulation default"
+                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-sky-300 hover:text-white hover:bg-white/10 whitespace-nowrap"
+                >
+                  Reset
+                </button>
+              )}
             </div>
             <div className="flex items-center gap-0.5 bg-[#0B0F17] p-0.5 rounded-md border border-white/10">
               <button
@@ -4892,12 +5422,17 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           <div className="fixed inset-x-0 top-12 bottom-0 z-30 bg-[#0B0F17]/88 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
             <div className="max-w-lg w-full rounded-xl bg-[#131A26] border border-amber-500/40 p-5 space-y-4 my-auto">
               <div className="border-b border-white/10 pb-3">
-                <div className="text-xs text-amber-400 font-semibold">GAME STOPPED · READY TO CONTINUE</div>
+                <div className="text-xs text-amber-400 font-semibold">
+                  {updateNotice
+                    ? `GAME STOPPED · UPDATE APPLIED (WEEK ${game.week} SAVED)`
+                    : 'GAME STOPPED · READY TO CONTINUE'}
+                </div>
                 <h2 className="font-display font-extrabold text-2xl text-white mt-0.5">
                   {awayTeam.city} {awayTeam.name} vs {homeTeam.city} {homeTeam.name}
                 </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Your game progress was saved when the session paused. Any franchise, roster, or difficulty changes are active.
+                <p className="text-xs text-slate-300 mt-1">
+                  {updateNotice ??
+                    'Your game progress was saved when the session paused. Any franchise, roster, or difficulty changes are active.'}
                 </p>
               </div>
 
@@ -4928,6 +5463,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                   <button
                     onClick={() => {
                       if (onSaveLiveState) onSaveLiveState(buildSnapshot());
+                      onClearUpdateNotice?.();
                       onExitGame();
                     }}
                     className="px-3.5 py-2 rounded-lg border border-white/15 text-xs font-semibold text-slate-300 hover:text-white"
@@ -4940,6 +5476,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       setPendingPenalty(null);
                       activeFlagRef.current = null;
                       if (onDiscardSavedState) onDiscardSavedState();
+                      onClearUpdateNotice?.();
                       setShowResumePrompt(false);
                       setPhaseSynced('PRE_GAME');
                     }}
@@ -4958,6 +5495,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       }
                       setupFormation(selectedOffPlay, selectedDefPlay, ballOn);
                     }
+                    onClearUpdateNotice?.();
                     setShowResumePrompt(false);
                     flashBanner('GAME RESUMED', 1500);
                   }}
@@ -4983,23 +5521,39 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                   <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-0.5">
                     {awayTeam.city} {awayTeam.name} at {homeTeam.city} {homeTeam.name}
                   </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {homeTeam.stadium.name} · {homeTeam.stadium.roof} · {homeTeam.stadium.turf}
+                  <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                    {homeTeam.stadium.name} · {homeTeam.stadium.roof} · {homeTeam.stadium.turf} ·{' '}
+                    <span className="text-sky-300 font-medium">{activeWeather.label}</span>
+                    {activeGameplan && isUserInGame
+                      ? ` · Plan: ${activeGameplan.offEmphasis.replace('_', ' ')} / ${activeGameplan.defEmphasis.replace(/_/g, ' ')}`
+                      : ''}
                   </p>
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-xs text-slate-400">Difficulty</div>
                   <div className="font-display font-bold text-lg text-amber-400">
-                    {DIFFICULTY_TUNING[difficulty].label}
+                    {getDifficultyLabel(difficulty, leagueMode)}
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Difficulty Setting
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-300">
+                      Difficulty Setting
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDifficulty('ALL_PRO');
+                        onDifficultyChange('ALL_PRO');
+                      }}
+                      className="text-[11px] font-semibold text-sky-300 hover:text-white"
+                    >
+                      Reset to Balanced
+                    </button>
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['ROOKIE', 'PRO', 'ALL_PRO', 'ALL_MADDEN'] as Difficulty[]).map((d) => (
                       <button
@@ -5016,7 +5570,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                             : 'bg-[#0B0F17] border-white/10 text-slate-400 hover:text-white'
                         }`}
                       >
-                        {DIFFICULTY_TUNING[d].label}
+                        {getDifficultyLabel(d, leagueMode)}
                       </button>
                     ))}
                   </div>
@@ -5357,15 +5911,17 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 {isNcaa && quarter >= 6
                   ? 'NCAA Double Overtime (2OT+): Mandatory 2-Point Conversion from the 3-yard line!'
                   : isNcaa
-                    ? 'Kick the extra point from the 3-yd line (1 pt) or go for a 2-point conversion.'
-                    : 'Kick the extra point (1 pt) or go for a 2-point conversion from the 2-yard line.'}
+                    ? 'Kick the extra point from the 3-yd line (1 pt) or play a 2-point conversion.'
+                    : 'Kick the extra point (1 pt) or play a 2-point conversion from the 2-yard line.'}
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <button
                   disabled={isNcaa && quarter >= 6}
                   onClick={() => {
+                    if (scoringLockRef.current) return;
                     const patDist = isNcaa ? 20 : 33;
                     if (userOnOffense && controlMode === 'PLAYER') {
+                      scoringLockRef.current = false;
                       setKickType('PAT');
                       setKickCursor(10);
                       setPhaseSynced('KICK_METER');
@@ -5383,21 +5939,42 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 </button>
                 <button
                   onClick={() => {
+                    if (scoringLockRef.current) return;
+                    if (userOnOffense && controlMode === 'PLAYER') {
+                      const trySpot = isNcaa ? 97 : 98;
+                      const tryGoal = isNcaa ? 3 : 2;
+                      isTwoPointTryRef.current = true;
+                      setIsTwoPointTry(true);
+                      setBallOn(trySpot);
+                      setDown(4);
+                      setToGo(tryGoal);
+                      const defaultGoalPlay =
+                        OFFENSIVE_PLAYBOOK.find((p) => p.category === 'RUN') ?? OFFENSIVE_PLAYBOOK[0];
+                      setSelectedOffPlay(defaultGoalPlay);
+                      setupFormation(defaultGoalPlay, selectedDefPlay, trySpot);
+                      flashBanner(`2-PT CONVERSION · ${tryGoal}-YD LINE`, 1800);
+                      addLog(`${offTeam.abbr} lines up at the ${tryGoal}-yard line for a 2-point conversion!`);
+                      setPhaseSynced('PLAY_CALL');
+                      return;
+                    }
+                    scoringLockRef.current = true;
+                    setPhaseSynced('PLAY_RESULT');
                     const success = Math.random() < 0.48;
-                    let nextH = homeScore;
-                    let nextA = awayScore;
+                    let nextH = homeScoreRef.current;
+                    let nextA = awayScoreRef.current;
                     let updatedQ = quarterScoresRef.current;
                     if (success) {
                       if (possession === 'home') nextH += 2;
                       else nextA += 2;
                       updatedQ = addPoints(possession, 2, quarter);
-                      flashBanner('2-PT CONVERSION GOOD!', 1800);
-                      addLog(`${offTeam.abbr} converts the 2-point try!`);
+                      flashBanner('2-PT CONVERSION GOOD! (+2)', 1800);
+                      addLog(`${offTeam.abbr} converts the 2-point conversion (+2)!`);
                     } else {
-                      flashBanner('2-PT TRY FAILED', 1800);
+                      flashBanner('2-PT CONVERSION FAILED! (+0)', 1800);
                       addLog(`${offTeam.abbr} fails the 2-point conversion.`);
                     }
                     if (isNcaa && quarter >= 5) {
+                      pendingTdClockBurnRef.current = 0;
                       scheduleTimer(() => {
                         const ended = advanceNcaaOtPossession(nextH, nextA, updatedQ);
                         if (!ended) setPhaseSynced('PLAY_CALL');
@@ -5413,7 +5990,18 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       }
                     }
                     const receivingSide: 'home' | 'away' = possession === 'home' ? 'away' : 'home';
-                    scheduleTimer(() => beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE'), 1000);
+                    const burnSecs = pendingTdClockBurnRef.current;
+                    pendingTdClockBurnRef.current = 0;
+                    scheduleTimer(() => {
+                      const prevQ = quarterRef.current;
+                      if (burnSecs > 0) {
+                        advanceClockAndQuarter(burnSecs, nextH, nextA, updatedQ);
+                      }
+                      const enteredOt = prevQ === 4 && quarterRef.current >= 5;
+                      if (phaseRef.current !== 'GAME_OVER' && phaseRef.current !== 'HALFTIME' && !enteredOt) {
+                        beginKickoff(receivingSide, quarterRef.current, 'AFTER_SCORE');
+                      }
+                    }, 1000);
                   }}
                   className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm border border-white/10"
                 >
@@ -5425,44 +6013,57 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         )}
 
         {/* INTERACTIVE KICK METER OVERLAY */}
-        {!showResumePrompt && phase === 'KICK_METER' && (
-          <div className="fixed inset-x-0 top-12 bottom-0 z-30 bg-[#0B0F17]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-            <div className="rounded-xl bg-[#131A26] border border-white/15 p-5 max-w-md w-full text-center space-y-3">
-              <h3 className="font-display font-bold text-2xl text-white">
-                {kickType === 'PAT'
-                  ? `Extra Point Attempt (${isNcaa ? 20 : 33} YDS)`
-                  : `Field Goal Attempt (${100 - ballOn + 17} YDS)`}
-              </h3>
-              <p className="text-xs text-slate-400">
-                Press Space or click Kick Now when the marker enters the green sweet spot!
-              </p>
-              <div className="relative h-8 rounded-lg bg-[#0B0F17] border border-white/15 overflow-hidden">
-                <div
-                  className="absolute inset-y-0 bg-emerald-500/35 border-x border-emerald-400"
-                  style={{
-                    left: difficulty === 'ALL_MADDEN' ? '36%' : '28%',
-                    right: difficulty === 'ALL_MADDEN' ? '36%' : '28%',
+        {!showResumePrompt && phase === 'KICK_METER' && (() => {
+          const kickDist = kickType === 'PAT' ? (isNcaa ? 20 : 33) : 100 - ballOn + 17;
+          const outOfRange = kickType === 'FG' && kickDist > MAX_FG_DISTANCE_YDS;
+          const sweetHalf = getKickSweetHalf(kickType, kickDist, difficulty, activeWeather.kickMod);
+          const edgePct = `${50 - sweetHalf}%`;
+          return (
+            <div className="fixed inset-x-0 top-12 bottom-0 z-30 bg-[#0B0F17]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+              <div className="rounded-xl bg-[#131A26] border border-white/15 p-5 max-w-md w-full text-center space-y-3">
+                <h3 className="font-display font-bold text-2xl text-white">
+                  {kickType === 'PAT'
+                    ? `Extra Point Attempt (${kickDist} YDS · +1 PT)`
+                    : `Field Goal Attempt (${kickDist} YDS · +3 PTS)`}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {outOfRange
+                    ? `Attempt (${kickDist} yds) exceeds maximum ${MAX_FG_DISTANCE_YDS}-yard kicking range!`
+                    : 'Press Space or click Kick Now when the marker enters the green sweet spot!'}
+                </p>
+                <div className="text-[11px] font-mono-tabular text-sky-300">
+                  Conditions: {activeWeather.label}
+                  {activeWeather.kickMod > 0
+                    ? ` · Crosswind / Turf (-${activeWeather.kickMod}% Kick Zone)`
+                    : ' · Calm Kicking Window'}
+                </div>
+                <div className="relative h-8 rounded-lg bg-[#0B0F17] border border-white/15 overflow-hidden">
+                  <div
+                    className="absolute inset-y-0 bg-emerald-500/35 border-x border-emerald-400"
+                    style={{
+                      left: edgePct,
+                      right: edgePct,
+                    }}
+                  />
+                  <div
+                    className="absolute inset-y-0 w-1.5 bg-amber-400"
+                    style={{ left: `${kickCursor}%` }}
+                  />
+                </div>
+                <button
+                  onClick={() => {
+                    const err = Math.abs(kickCursor - 50);
+                    const good = err <= sweetHalf && !outOfRange;
+                    executeKickResult(kickType, good, kickDist);
                   }}
-                />
-                <div
-                  className="absolute inset-y-0 w-1.5 bg-amber-400"
-                  style={{ left: `${kickCursor}%` }}
-                />
+                  className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
+                >
+                  Kick Now (Space)
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  const dist = kickType === 'PAT' ? (isNcaa ? 20 : 33) : 100 - ballOn + 17;
-                  const err = Math.abs(kickCursor - 50);
-                  const good = err <= (difficulty === 'ALL_MADDEN' ? 14 : 22) && dist <= 62;
-                  executeKickResult(kickType, good, dist);
-                }}
-                className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
-              >
-                Kick Now (Space)
-              </button>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* HALFTIME OVERLAY */}
         {!showResumePrompt && phase === 'HALFTIME' && (
@@ -5510,7 +6111,17 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             : Math.max(homeScore, awayScore);
           const userWon = userScoreVal > oppScoreVal;
           const sortedEntries = Object.values(boxScoreRef.current)
-            .filter((e) => e.passYds > 0 || e.rushYds !== 0 || e.rec > 0 || e.tackles > 0 || e.sacks > 0 || e.defInt > 0)
+            .filter(
+              (e) =>
+                (e.attempts ?? 0) > 0 ||
+                e.passYds > 0 ||
+                e.intThrown > 0 ||
+                e.rushYds !== 0 ||
+                e.rec > 0 ||
+                e.tackles > 0 ||
+                e.sacks > 0 ||
+                e.defInt > 0
+            )
             .sort(
               (a, b) =>
                 (b.passYds * 0.05 + b.passTD * 6 + b.rushYds * 0.1 + b.rushTD * 6 + b.recYds * 0.1 + b.recTD * 6 + b.defInt * 8 + b.sacks * 4) -
@@ -5519,8 +6130,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
           const mvpEntry = sortedEntries[0];
           const mvpName = mvpEntry?.name ?? `${userTeamObj.abbr} Team Captain`;
           const mvpLine = mvpEntry
-            ? mvpEntry.passYds > 0
-              ? `${mvpEntry.passYds} PASS YDS · ${mvpEntry.passTD} TD`
+            ? (mvpEntry.attempts ?? 0) > 0 || mvpEntry.passYds > 0
+              ? `${mvpEntry.completions ?? 0}/${mvpEntry.attempts ?? 0} · ${mvpEntry.passYds} PASS YDS · ${mvpEntry.passTD} TD`
               : mvpEntry.rushYds >= mvpEntry.recYds && mvpEntry.rushYds > 0
                 ? `${mvpEntry.rushYds} RUSH YDS · ${mvpEntry.rushTD} TD`
                 : mvpEntry.recYds > 0
@@ -5652,8 +6263,8 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                         <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4">
                           {sortedEntries.slice(0, 3).map((b) => {
                             const line =
-                              b.passYds > 0
-                                ? `${b.passYds} PASS YDS · ${b.passTD} TD`
+                              (b.attempts ?? 0) > 0 || b.passYds > 0
+                                ? `${b.completions ?? 0}/${b.attempts ?? 0} · ${b.passYds} YDS · ${b.passTD} TD`
                                 : b.rushYds >= b.recYds && b.rushYds > 0
                                   ? `${b.rushYds} RUSH YDS · ${b.rushTD} TD`
                                   : b.recYds > 0
@@ -5724,6 +6335,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                             <tr className="text-slate-400 border-b border-white/10">
                               <th className="text-left py-1">PLAYER</th>
                               <th className="text-left py-1">POS</th>
+                              <th className="text-right py-1">C/ATT</th>
                               <th className="text-right py-1">PASS</th>
                               <th className="text-right py-1">RUSH</th>
                               <th className="text-right py-1">REC</th>
@@ -5735,6 +6347,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                               <tr key={b.playerId} className="border-b border-white/5 text-slate-200">
                                 <td className="py-1 font-sans font-medium text-white">{b.name}</td>
                                 <td className="py-1 text-slate-400">{b.pos}</td>
+                                <td className="py-1 text-right">{b.completions ?? 0}/{b.attempts ?? 0}</td>
                                 <td className="py-1 text-right">{b.passYds}/{b.passTD}</td>
                                 <td className="py-1 text-right">{b.rushYds}/{b.rushTD}</td>
                                 <td className="py-1 text-right">{b.rec}/{b.recYds}</td>
@@ -5801,10 +6414,16 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                 <button
                   onClick={() => {
                     const fgDist = 100 - ballOn + 17;
+                    const isTwoPtSituation = isTwoPointTry || (isNcaa && quarter >= 7);
                     let randPlay: OffensivePlay;
-                    if (down === 4) {
+                    if (isTwoPtSituation) {
+                      const goalPool = OFFENSIVE_PLAYBOOK.filter(
+                        (p) => (p.category === 'RUN' || p.category === 'SHORT_PASS') && !p.isMoviePlay
+                      );
+                      randPlay = goalPool[Math.floor(Math.random() * goalPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
+                    } else if (down === 4) {
                       randPlay =
-                        fgDist <= 50
+                        fgDist <= 52
                           ? OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal') ?? OFFENSIVE_PLAYBOOK[0]
                           : OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt') ?? OFFENSIVE_PLAYBOOK[0];
                     } else {
@@ -5909,8 +6528,12 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2 max-h-[154px] overflow-y-auto pr-1">
               {filteredOffPlays.map((rawPlay) => {
                 const play = playFlipped ? mirrorOffensivePlay(rawPlay) : rawPlay;
+                const lockedOnTwoPt =
+                  (isTwoPointTry || (isNcaa && quarter >= 7)) &&
+                  (rawPlay.id === 'st_field_goal' || rawPlay.id === 'st_punt');
                 const canSelectPlay =
                   !showResumePrompt &&
+                  !lockedOnTwoPt &&
                   (phase === 'PLAY_CALL' || (phase === 'PRE_SNAP' && controlMode === 'PLAYER'));
                 const isSelected = selectedOffPlay.id === rawPlay.id;
                 return (
@@ -6076,6 +6699,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                     <tr className="border-b border-white/10 text-slate-400">
                       <th className="text-left py-2">PLAYER</th>
                       <th className="text-left py-2">POS</th>
+                      <th className="text-right py-2">C/ATT</th>
                       <th className="text-right py-2">PASS YDS</th>
                       <th className="text-right py-2">PASS TD</th>
                       <th className="text-right py-2">RUSH YDS</th>
@@ -6089,6 +6713,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
                       <tr key={b.playerId} className="border-b border-white/5 text-slate-200">
                         <td className="py-1.5 font-sans font-medium text-white">{b.name}</td>
                         <td className="py-1.5 text-slate-400">{b.pos}</td>
+                        <td className="py-1.5 text-right">{b.completions ?? 0}/{b.attempts ?? 0}</td>
                         <td className="py-1.5 text-right">{b.passYds}</td>
                         <td className="py-1.5 text-right">{b.passTD}</td>
                         <td className="py-1.5 text-right">{b.rushYds}</td>

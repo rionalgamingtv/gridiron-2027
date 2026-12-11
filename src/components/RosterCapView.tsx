@@ -2,19 +2,26 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
+  Award,
   CheckCircle2,
+  FileSignature,
   Flag,
   HeartPulse,
   Search,
   ShieldAlert,
+  Tag,
   UserMinus,
 } from 'lucide-react';
 import { SALARY_CAP_2026 } from '../data/nfl2026Teams';
-import { Player, Position, SuspensionReason, Team } from '../types/nfl';
+import { DraftPick, NflShopOffer, Player, Position, SuspensionReason, Team } from '../types/nfl';
 import {
+  calculateExtensionChance,
   calculateTeamPayroll,
   canActivateFromInjuredReserve,
   canMoveToInjuredReserve,
+  generatePlayerShopOffers,
+  getFranchiseTagCost,
   getPositionStarterId,
   isPlayerUnavailable,
 } from '../utils/franchiseEngine';
@@ -23,6 +30,9 @@ interface RosterCapViewProps {
   teams: Team[];
   players: Player[];
   userTeamId: string;
+  seasonYear?: number;
+  franchiseTagUsedYear?: number;
+  draftPicks?: DraftPick[];
   onCutPlayer: (playerId: string) => void;
   onRestructurePlayer: (playerId: string) => void;
   onSuspendPlayer: (playerId: string, weeks: number, reason: SuspensionReason) => void;
@@ -30,6 +40,17 @@ interface RosterCapViewProps {
   onSetStarterOverride?: (teamId: string, position: Position, playerId: string) => void;
   onMoveToIR?: (playerId: string) => void;
   onActivateFromIR?: (playerId: string) => void;
+  onApplyFranchiseTag?: (playerId: string) => void;
+  onToggleCaptain?: (playerId: string) => void;
+  onToggleTradeBlock?: (playerId: string) => void;
+  onExtendPlayer?: (playerId: string, extraYears: number, newSalary: number) => { accepted: boolean; message: string };
+  onShopPlayerTrade?: (params: {
+    partnerTeamId: string;
+    userPlayerIds: string[];
+    partnerPlayerIds: string[];
+    userPickIds: string[];
+    partnerPickIds: string[];
+  }) => void;
 }
 
 const POS_FILTERS: ('ALL' | Position)[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K'];
@@ -39,6 +60,9 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   teams,
   players,
   userTeamId,
+  seasonYear = 2026,
+  franchiseTagUsedYear,
+  draftPicks,
   onCutPlayer,
   onRestructurePlayer,
   onSuspendPlayer,
@@ -46,9 +70,15 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   onSetStarterOverride,
   onMoveToIR,
   onActivateFromIR,
+  onApplyFranchiseTag,
+  onToggleCaptain,
+  onToggleTradeBlock,
+  onExtendPlayer,
+  onShopPlayerTrade,
 }) => {
   const [selectedTeamId, setSelectedTeamId] = useState<string>(userTeamId);
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
+  const [onlyTradeBlock, setOnlyTradeBlock] = useState<boolean>(false);
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'TEAM' | 'INJURIES' | 'SUSPENSIONS'>('TEAM');
   const [injuryScope, setInjuryScope] = useState<'ALL' | 'USER' | 'IR'>('ALL');
@@ -56,9 +86,19 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   const [suspendReason, setSuspendReason] = useState<SuspensionReason>('Team Conduct Violation');
   const [suspendWeeks, setSuspendWeeks] = useState<number>(2);
   const [starterNotice, setStarterNotice] = useState<string | null>(null);
+  const [extendModalPlayer, setExtendModalPlayer] = useState<Player | null>(null);
+  const [extendYears, setExtendYears] = useState<number>(3);
+  const [extendSalary, setExtendSalary] = useState<number>(12);
+  const [contractNotice, setContractNotice] = useState<{ accepted: boolean; text: string } | null>(null);
+  const [shopModalPlayer, setShopModalPlayer] = useState<Player | null>(null);
+  const [shopOffers, setShopOffers] = useState<NflShopOffer[]>([]);
 
   const activeTeam = teams.find((t) => t.id === selectedTeamId) ?? teams[0];
   const isUserTeam = activeTeam.id === userTeamId;
+  const captainIds = useMemo(() => activeTeam.captainIds ?? [], [activeTeam.captainIds]);
+  const captainSet = useMemo(() => new Set(captainIds), [captainIds]);
+  const tradeBlockIds = useMemo(() => activeTeam.tradeBlockPlayerIds ?? [], [activeTeam.tradeBlockPlayerIds]);
+  const tradeBlockSet = useMemo(() => new Set(tradeBlockIds), [tradeBlockIds]);
   const payroll = useMemo(() => calculateTeamPayroll(activeTeam, players), [activeTeam, players]);
 
   const allTeamPlayers = useMemo(
@@ -84,6 +124,7 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   const teamRoster = useMemo(() => {
     return allTeamPlayers
       .filter((p) => posFilter === 'ALL' || p.position === posFilter)
+      .filter((p) => !onlyTradeBlock || tradeBlockSet.has(p.id))
       .filter((p) => p.name.toLowerCase().includes(search.trim().toLowerCase()))
       .sort((a, b) => {
         const aStart = starterIdSet.has(a.id) ? 1 : 0;
@@ -91,7 +132,7 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
         if (a.position === b.position && aStart !== bStart) return bStart - aStart;
         return b.ovr - a.ovr;
       });
-  }, [allTeamPlayers, posFilter, search, starterIdSet]);
+  }, [allTeamPlayers, posFilter, onlyTradeBlock, tradeBlockSet, search, starterIdSet]);
 
   const leagueSuspended = useMemo(() => {
     return players
@@ -309,6 +350,72 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
             </div>
           )}
 
+          {isUserTeam && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg bg-[#131A26] border border-amber-500/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-200">
+                  <Tag className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    <span className="font-semibold text-white">{seasonYear} Franchise Tag:</span>{' '}
+                    {franchiseTagUsedYear === seasonYear
+                      ? `Used on ${allTeamPlayers.find((p) => p.franchiseTaggedSeasonYear === seasonYear)?.name ?? 'Franchise Player'}`
+                      : 'Available (apply to expiring 1-yr deals)'}
+                  </span>
+                </div>
+                <span className="text-slate-400 font-mono-tabular">
+                  Expiring: {allTeamPlayers.filter((p) => p.yearsLeft <= 1).length} · Extendable: {allTeamPlayers.filter((p) => p.yearsLeft <= 2).length}
+                </span>
+              </div>
+
+              <div className="rounded-lg bg-[#131A26] border border-white/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-200">
+                  <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    <span className="font-semibold text-white">Team Captains ({captainIds.length}/3):</span>{' '}
+                    {captainIds.length > 0
+                      ? allTeamPlayers
+                          .filter((p) => captainSet.has(p.id))
+                          .map((p) => `${p.position} ${p.name}`)
+                          .join(', ')
+                      : 'None named (+2 AWR boost per captain)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnlyTradeBlock((v) => !v)}
+                  className={`px-2.5 py-1 rounded border text-[11px] font-semibold whitespace-nowrap ${
+                    onlyTradeBlock
+                      ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                      : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Trade Block ({tradeBlockIds.length})
+                </button>
+              </div>
+            </div>
+          )}
+
+          {contractNotice && (
+            <div
+              className={`rounded-lg px-4 py-2.5 flex items-center justify-between gap-3 text-xs border ${
+                contractNotice.accepted
+                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                  : 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <FileSignature className="w-4 h-4 shrink-0" />
+                <span>{contractNotice.text}</span>
+              </div>
+              <button
+                onClick={() => setContractNotice(null)}
+                className="text-slate-300 hover:text-white whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {starterNotice && (
             <div className="rounded-lg bg-emerald-950/40 border border-emerald-500/40 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-200">
               <div className="flex items-center gap-2">
@@ -380,6 +487,8 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                     const irReady = canActivateFromInjuredReserve(p);
                     const isUnavailable = isPlayerUnavailable(p);
                     const isStarter = !isUnavailable && starterIdSet.has(p.id);
+                    const isCaptain = captainSet.has(p.id);
+                    const isOnBlock = tradeBlockSet.has(p.id);
                     return (
                       <tr
                         key={p.id}
@@ -392,7 +501,15 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                         }`}
                       >
                         <td className="py-2.5 px-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {isCaptain && (
+                              <span
+                                className="inline-flex items-center justify-center w-5 h-5 rounded bg-amber-500 text-slate-950 font-display font-extrabold text-[11px] shrink-0"
+                                title="Team Captain (+2 AWR leadership bonus)"
+                              >
+                                C
+                              </span>
+                            )}
                             <span className="font-medium text-white">
                               #{p.jersey} {p.name}
                             </span>
@@ -400,6 +517,11 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold tracking-wide">
                                 <Flag className="w-2.5 h-2.5 fill-current" />
                                 STARTER
+                              </span>
+                            )}
+                            {isOnBlock && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[10px] font-bold tracking-wide">
+                                ON BLOCK
                               </span>
                             )}
                             {isOnIR && (
@@ -538,6 +660,36 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                                       Restructure
                                     </button>
                                   )}
+                                  {p.yearsLeft <= 2 && onExtendPlayer && (
+                                    <button
+                                      onClick={() => {
+                                        setExtendModalPlayer(p);
+                                        setExtendYears(3);
+                                        setExtendSalary(Math.max(1.5, Number((p.askingPrice || p.salary).toFixed(1))));
+                                      }}
+                                      className="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-xs font-semibold"
+                                      title="Negotiate a multi-year NFL contract extension"
+                                    >
+                                      Extend
+                                    </button>
+                                  )}
+                                  {p.yearsLeft <= 1 &&
+                                    onApplyFranchiseTag &&
+                                    franchiseTagUsedYear !== seasonYear && (
+                                      <button
+                                        onClick={() => {
+                                          onApplyFranchiseTag(p.id);
+                                          setContractNotice({
+                                            accepted: true,
+                                            text: `Applied ${seasonYear} Franchise Tag to ${p.position} ${p.name} ($${getFranchiseTagCost(p.position).toFixed(1)}M tender).`,
+                                          });
+                                        }}
+                                        className="px-2 py-1 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-xs font-semibold"
+                                        title={`Apply ${seasonYear} Franchise Tag ($${getFranchiseTagCost(p.position).toFixed(1)}M)`}
+                                      >
+                                        Tag ${getFranchiseTagCost(p.position).toFixed(1)}M
+                                      </button>
+                                    )}
                                   <button
                                     onClick={() => setSuspendModalPlayer(p)}
                                     className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs"
@@ -545,6 +697,55 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                                   >
                                     Discipline
                                   </button>
+                                  {onToggleCaptain && (
+                                    <button
+                                      onClick={() => onToggleCaptain(p.id)}
+                                      disabled={!isCaptain && captainIds.length >= 3}
+                                      className={`px-2 py-1 rounded text-xs font-bold border transition-colors ${
+                                        isCaptain
+                                          ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                          : captainIds.length >= 3
+                                            ? 'bg-[#0B0F17] border-white/5 text-slate-600 cursor-not-allowed'
+                                            : 'bg-[#0B0F17] border-white/15 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                                      }`}
+                                      title="Assign/remove Team Captain patch (up to 3 captains; +2 AWR leadership boost)"
+                                    >
+                                      {isCaptain ? 'C✓' : 'C'}
+                                    </button>
+                                  )}
+                                  {onToggleTradeBlock && (
+                                    <button
+                                      onClick={() => onToggleTradeBlock(p.id)}
+                                      className={`px-2 py-1 rounded text-xs font-semibold border transition-colors ${
+                                        isOnBlock
+                                          ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                          : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                                      }`}
+                                      title="Place or remove player from the NFL Trade Block"
+                                    >
+                                      {isOnBlock ? 'Unblock' : 'Block'}
+                                    </button>
+                                  )}
+                                  {onShopPlayerTrade && draftPicks && (
+                                    <button
+                                      onClick={() => {
+                                        const offers = generatePlayerShopOffers({
+                                          player: p,
+                                          userTeam: activeTeam,
+                                          teams,
+                                          allPlayers: players,
+                                          draftPicks,
+                                          upcomingDraftYear: seasonYear + 1,
+                                        });
+                                        setShopOffers(offers);
+                                        setShopModalPlayer(p);
+                                      }}
+                                      className="px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs inline-flex items-center gap-1"
+                                      title="Solicit instant NFL GM trade offers for this player"
+                                    >
+                                      <ArrowLeftRight className="w-3 h-3" /> Shop
+                                    </button>
+                                  )}
                                   <button
                                     onClick={() => onCutPlayer(p.id)}
                                     className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs inline-flex items-center gap-1"
@@ -841,6 +1042,181 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
                 className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold"
               >
                 Issue Suspension
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NFL CONTRACT EXTENSION NEGOTIATOR MODAL */}
+      {extendModalPlayer && onExtendPlayer && (() => {
+        const minOffer = Math.max(1.0, Number(((extendModalPlayer.askingPrice || extendModalPlayer.salary) * 0.75).toFixed(1)));
+        const maxOffer = Math.max(minOffer + 4, Number(((extendModalPlayer.askingPrice || extendModalPlayer.salary) * 1.5).toFixed(1)));
+        const signChance = calculateExtensionChance(extendModalPlayer, extendYears, extendSalary, activeTeam.wins);
+        const capDelta = Number((extendSalary - extendModalPlayer.salary).toFixed(1));
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="max-w-md w-full rounded-xl bg-[#131A26] border border-white/15 p-6 space-y-4">
+              <div className="flex items-center gap-2 text-sky-400">
+                <FileSignature className="w-5 h-5" />
+                <h3 className="font-display font-bold text-xl text-white">
+                  Contract Extension: {extendModalPlayer.name}
+                </h3>
+              </div>
+              <div className="text-xs text-slate-300">
+                {extendModalPlayer.position} · Age {extendModalPlayer.age} · {extendModalPlayer.ovr} OVR · Current ${extendModalPlayer.salary.toFixed(1)}M / yr ({extendModalPlayer.yearsLeft}y left)
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1.5">Extension Length</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[2, 3, 4].map((yrs) => (
+                      <button
+                        key={yrs}
+                        type="button"
+                        onClick={() => setExtendYears(yrs)}
+                        className={`py-2 rounded-lg border text-xs font-semibold ${
+                          extendYears === yrs
+                            ? 'bg-amber-500 text-slate-950 border-amber-400'
+                            : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        +{yrs} Years
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-slate-300">Annual Salary Offer</span>
+                    <span className="font-mono-tabular font-bold text-emerald-400">${extendSalary.toFixed(1)}M / yr</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={minOffer}
+                    max={maxOffer}
+                    step={0.5}
+                    value={extendSalary}
+                    onChange={(e) => setExtendSalary(Number(e.target.value))}
+                    className="w-full accent-amber-500"
+                  />
+                  <div className="flex justify-between text-[11px] text-slate-400 mt-1 font-mono-tabular">
+                    <span>Market Ask: ${(extendModalPlayer.askingPrice || extendModalPlayer.salary).toFixed(1)}M</span>
+                    <span>
+                      Cap Impact: {capDelta >= 0 ? `+$${capDelta.toFixed(1)}M` : `-$${Math.abs(capDelta).toFixed(1)}M`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-3 flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Player Acceptance Probability</span>
+                  <span
+                    className={`font-mono-tabular font-bold ${
+                      signChance >= 75 ? 'text-emerald-400' : signChance >= 50 ? 'text-amber-400' : 'text-red-400'
+                    }`}
+                  >
+                    {signChance}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  onClick={() => setExtendModalPlayer(null)}
+                  className="px-4 py-2 rounded-lg border border-white/10 text-xs text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    const res = onExtendPlayer(extendModalPlayer.id, extendYears, extendSalary);
+                    setContractNotice({ accepted: res.accepted, text: res.message });
+                    setExtendModalPlayer(null);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                >
+                  Offer {extendYears}-Yr / ${(extendYears * extendSalary).toFixed(1)}M Extension
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* NFL TRADE BLOCK / SHOP PLAYER OFFERS MODAL */}
+      {shopModalPlayer && onShopPlayerTrade && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="max-w-lg w-full rounded-xl bg-[#131A26] border border-white/15 p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2 text-emerald-400">
+                <ArrowLeftRight className="w-5 h-5" />
+                <h3 className="font-display font-bold text-xl text-white">
+                  Shop {shopModalPlayer.position} {shopModalPlayer.name} ({shopModalPlayer.ovr} OVR)
+                </h3>
+              </div>
+              <span className="text-xs font-mono-tabular text-slate-400">
+                ${shopModalPlayer.salary.toFixed(1)}M · {shopModalPlayer.yearsLeft}y left
+              </span>
+            </div>
+
+            {shopOffers.length === 0 ? (
+              <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-5 text-center text-xs text-slate-400">
+                No rival NFL front offices currently have sufficient cap space or positional need to bid on this contract.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {shopOffers.map((offer) => (
+                  <div
+                    key={offer.id}
+                    className="rounded-lg bg-[#0B0F17] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-bold text-white">
+                          {offer.partnerTeam.city} {offer.partnerTeam.name} ({offer.partnerTeam.wins}-{offer.partnerTeam.losses})
+                        </span>
+                        <span className="text-slate-500">·</span>
+                        <span className="font-mono-tabular text-amber-400">
+                          {offer.fairnessPct}% Value
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-emerald-300">
+                        Offering: {offer.summaryLabel}
+                      </div>
+                      <div className="text-[11px] text-slate-400">{offer.pitch}</div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        onShopPlayerTrade({
+                          partnerTeamId: offer.partnerTeam.id,
+                          userPlayerIds: [shopModalPlayer.id],
+                          partnerPlayerIds: offer.partnerPlayerIds,
+                          userPickIds: [],
+                          partnerPickIds: offer.partnerPickIds,
+                        });
+                        setContractNotice({
+                          accepted: true,
+                          text: `Trade Accepted! Sent ${shopModalPlayer.name} to ${offer.partnerTeam.abbr} for ${offer.summaryLabel}.`,
+                        });
+                        setShopModalPlayer(null);
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shrink-0"
+                    >
+                      Accept Deal
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                onClick={() => setShopModalPlayer(null)}
+                className="px-4 py-2 rounded-lg border border-white/10 text-xs text-slate-300 hover:text-white"
+              >
+                Close Trade Block
               </button>
             </div>
           </div>
