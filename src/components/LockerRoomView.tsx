@@ -25,6 +25,7 @@ import {
   Team,
 } from '../types/nfl';
 import { COACH_ROLE_META, getCoachByRole, getTeamRatings, isPlayerUnavailable } from '../utils/franchiseEngine';
+import { getCoachRoleShort, getCoachRoleTitle } from '../utils/coachRoleHelper';
 
 export type LockerRoomSubTab = 'COACH_MEETINGS' | 'AFTER_GAME';
 
@@ -79,8 +80,9 @@ const COACH_ROLES: CoachRole[] = ['HC', 'OC', 'DC', 'QBC', 'STC', 'GM'];
 const CoachSidelinePortrait: React.FC<{
   coach: Coach;
   team: Team;
+  isNcaa?: boolean;
   size?: 'sm' | 'lg';
-}> = ({ coach, team, size = 'lg' }) => {
+}> = ({ coach, team, isNcaa = false, size = 'lg' }) => {
   const dims = size === 'lg' ? 'w-20 h-20' : 'w-12 h-12';
   const showVisor = coach.role === 'OC' || coach.role === 'QBC';
   const showCap = coach.role === 'HC' || coach.role === 'DC' || coach.role === 'STC';
@@ -123,7 +125,7 @@ const CoachSidelinePortrait: React.FC<{
           fontFamily="monospace"
           opacity="0.9"
         >
-          {coach.role}
+          {getCoachRoleShort(coach.role, isNcaa)}
         </text>
 
         {/* Neck & Head Silhouette */}
@@ -274,8 +276,9 @@ const TacticalWhiteboardGraphic: React.FC<{
   team: Team;
   teamOvr: number;
   capSpace: number;
+  isNcaa?: boolean;
   selectedDirectiveTitle?: string;
-}> = ({ role, team, teamOvr, capSpace, selectedDirectiveTitle }) => {
+}> = ({ role, team, teamOvr, capSpace, isNcaa = false, selectedDirectiveTitle }) => {
   return (
     <div className="rounded-xl bg-[#07140E] border border-emerald-500/25 p-3.5 space-y-2.5">
       <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular">
@@ -289,7 +292,9 @@ const TacticalWhiteboardGraphic: React.FC<{
                 : role === 'STC'
                   ? 'SPECIAL TEAMS · RETURN & FG LANES'
                   : role === 'GM'
-                    ? 'FRONT OFFICE · CAP & ROSTER MATRIX'
+                    ? isNcaa
+                      ? 'ATHLETIC DIRECTOR · NIL & ROSTER MATRIX'
+                      : 'FRONT OFFICE · CAP & ROSTER MATRIX'
                     : 'HEAD COACH · GAMEDAY COMMAND BOARD'}
         </span>
         <span className="text-slate-400">{team.abbr} LAB</span>
@@ -952,10 +957,10 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                         : 'bg-[#131A26] border-white/10 hover:border-white/25'
                   }`}
                 >
-                  <CoachSidelinePortrait coach={c} team={userTeam} size="sm" />
+                  <CoachSidelinePortrait coach={c} team={userTeam} isNcaa={isNcaa} size="sm" />
                   <div className="min-w-0">
                     <div className="text-[10px] font-mono-tabular font-bold text-amber-400 uppercase flex items-center gap-1.5">
-                      <span>{role} · {c.ovr} OVR</span>
+                      <span>{getCoachRoleShort(role, isNcaa)} · {c.ovr} OVR</span>
                       {roleDone && <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />}
                     </div>
                     <div className="font-semibold text-xs text-white truncate">{c.name}</div>
@@ -1000,10 +1005,10 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
               {/* Top Coach Header inside Scene */}
               <div className="relative z-10 p-5 sm:p-6 flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-3.5">
-                  <CoachSidelinePortrait coach={activeCoach} team={userTeam} size="lg" />
+                  <CoachSidelinePortrait coach={activeCoach} team={userTeam} isNcaa={isNcaa} size="lg" />
                   <div>
                     <div className="text-xs font-mono-tabular font-semibold text-amber-400 uppercase tracking-wider">
-                      {roleMeta.title} · {activeCoach.ovr} OVR
+                      {getCoachRoleTitle(selectedRole, isNcaa)} · {activeCoach.ovr} OVR
                       {activeCoach.pedigree ? ` · ${activeCoach.pedigree}` : ''}
                     </div>
                     <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white leading-tight mt-0.5">
@@ -1035,7 +1040,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="text-xs font-semibold text-slate-300 flex flex-wrap items-center justify-between gap-2">
-                    <span>Choose {roleMeta.shortLabel} Coaching Option (Week {currentWeek})</span>
+                    <span>Choose {isNcaa && selectedRole === 'GM' ? 'AD' : roleMeta.shortLabel} Coaching Option (Week {currentWeek})</span>
                     {activeDirectiveApplied && (
                       <span className="text-emerald-400 font-mono-tabular text-[11px]">
                         Selected: {activeDirectiveApplied.title}
@@ -1136,7 +1141,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                   }}
                 >
                   <div className="text-[11px] font-mono-tabular font-bold text-amber-400">
-                    COACHES WHITEBOARD · {activeCoach.role}
+                    COACHES WHITEBOARD · {getCoachRoleShort(activeCoach.role, isNcaa)}
                   </div>
                   <div className="font-display font-bold text-lg text-white leading-tight">
                     {activeCoach.scheme} Blueprint
@@ -1149,6 +1154,7 @@ export const LockerRoomView: React.FC<LockerRoomViewProps> = ({
                 team={userTeam}
                 teamOvr={teamRatings.ovr}
                 capSpace={capSpace}
+                isNcaa={isNcaa}
                 selectedDirectiveTitle={activeDirectiveApplied?.title}
               />
 

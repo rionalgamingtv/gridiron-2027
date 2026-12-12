@@ -653,14 +653,14 @@ export function simulateCpuGame(
 
   const diffEdge =
     difficulty === 'ALL_MADDEN' ? 2.0 : difficulty === 'ALL_PRO' ? 1.0 : difficulty === 'PRO' ? 0 : -1.5;
-  const homePower = homeRat.ovr + 2.2 + (Math.random() * 14 - 7); // Home field advantage
-  const awayPower = awayRat.ovr + diffEdge + (Math.random() * 14 - 7);
+  const homePower = homeRat.ovr + 2.0 + (Math.random() * 11 - 5.5); // Home field advantage
+  const awayPower = awayRat.ovr + diffEdge + (Math.random() * 11 - 5.5);
 
   const makeQtrPts = (power: number) => {
-    const base = Math.max(0, Math.round((power - 68) * 0.25 + Math.random() * 9));
+    const base = Math.max(0, (power - 70) * 0.22 + Math.random() * 8.6);
     // Snap to realistic football quarter totals (0, FG=3, TD+miss=6, TD+PAT=7, TD+2PT=8, 10, 14)
-    const buckets = [0, 0, 3, 3, 6, 7, 7, 7, 8, 10, 14];
-    const idx = Math.min(buckets.length - 1, Math.max(0, Math.floor((base / 14) * buckets.length)));
+    const buckets = [0, 0, 0, 3, 3, 6, 7, 7, 7, 10, 14];
+    const idx = Math.min(buckets.length - 1, Math.max(0, Math.floor((base / 13.5) * buckets.length)));
     return buckets[idx];
   };
 

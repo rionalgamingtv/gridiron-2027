@@ -2815,42 +2815,70 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
         }
         initiatePlay(userOff, defChoice);
       } else if (userDef) {
-        // CPU picks offense from expanded offensive playbook
+        // CPU picks offense from expanded offensive playbook with situation-aware run/pass balance
         const runPlays = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'RUN' && !p.isMoviePlay);
         const shortPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'SHORT_PASS' && !p.isMoviePlay);
         const mediumPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'MEDIUM_PASS' && !p.isMoviePlay);
         const deepPasses = OFFENSIVE_PLAYBOOK.filter((p) => p.category === 'DEEP_PASS' && p.id !== 'pass_hail_mary' && !p.isMoviePlay);
-        const mixedPlays = [...runPlays, ...shortPasses, ...mediumPasses, ...(tuning.cpuOffBoost > 1 ? deepPasses : deepPasses.slice(0, 3))];
+        const cpuLead = possession === 'home' ? homeScore - awayScore : awayScore - homeScore;
+        const isClockKill = cpuLead >= 8 && quarter >= 4;
+        const isTwoMinChase =
+          cpuLead < 0 && ((quarter === 2 && clockSeconds <= 115) || (quarter >= 4 && clockSeconds <= 210));
+
+        const pickFrom = (arr: OffensivePlay[]) =>
+          arr[Math.floor(Math.random() * arr.length)] ?? OFFENSIVE_PLAYBOOK[0];
 
         let offChoice: OffensivePlay;
         const fgDist = 100 - ballOn + 17;
         const isTwoPtShootout = isTwoPointTryRef.current || (isNcaa && quarter >= 7);
         if (isTwoPtShootout) {
-          const goalPool = [...runPlays, ...shortPasses];
-          offChoice = goalPool[Math.floor(Math.random() * goalPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
+          const goalPool = Math.random() < 0.48 ? runPlays : shortPasses;
+          offChoice = pickFrom(goalPool);
         } else if (down === 4) {
-          if (fgDist <= 56 && (clockSeconds < 40 || quarter < 4 || Math.abs(homeScore - awayScore) <= 3 || toGo > 3)) {
+          if (fgDist <= 56 && (clockSeconds < 40 || quarter < 4 || Math.abs(cpuLead) <= 3 || toGo > 3)) {
             offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_field_goal')!;
-          } else if (ballOn < 60) {
+          } else if (ballOn < 60 && !(cpuLead < 0 && quarter >= 4 && clockSeconds <= 150)) {
             offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'st_punt')!;
           } else {
-            const fourthPool = [...shortPasses, ...mediumPasses];
-            offChoice = fourthPool[Math.floor(Math.random() * fourthPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
+            offChoice = pickFrom(toGo <= 4 ? [...shortPasses, ...runPlays] : [...shortPasses, ...mediumPasses]);
           }
-        } else if (clockSeconds <= 18 && (quarter === 2 || quarter >= 4) && ballOn < 75) {
+        } else if (clockSeconds <= 18 && (quarter === 2 || quarter >= 4) && ballOn < 75 && cpuLead <= 0) {
           offChoice = OFFENSIVE_PLAYBOOK.find((p) => p.id === 'pass_hail_mary') ?? deepPasses[0];
+        } else if (isClockKill && !(down === 3 && toGo >= 7)) {
+          offChoice = Math.random() < 0.74 ? pickFrom(runPlays) : pickFrom(shortPasses);
+        } else if (isTwoMinChase) {
+          const r = Math.random();
+          offChoice =
+            toGo >= 11
+              ? pickFrom(r < 0.55 ? mediumPasses : deepPasses)
+              : pickFrom(r < 0.45 ? shortPasses : r < 0.85 ? mediumPasses : deepPasses);
         } else if (toGo <= 2) {
-          offChoice = runPlays[Math.floor(Math.random() * runPlays.length)] ?? OFFENSIVE_PLAYBOOK[0];
+          offChoice = Math.random() < 0.72 ? pickFrom(runPlays) : pickFrom(shortPasses);
+        } else if (down === 3) {
+          if (toGo <= 4) {
+            offChoice = Math.random() < 0.35 ? pickFrom(runPlays) : pickFrom(shortPasses);
+          } else if (toGo >= 8) {
+            offChoice = Math.random() < 0.62 ? pickFrom(mediumPasses) : pickFrom(deepPasses);
+          } else {
+            offChoice = pickFrom([...shortPasses, ...mediumPasses]);
+          }
         } else if (toGo >= 9) {
-          const longPool = [...mediumPasses, ...deepPasses];
-          offChoice = longPool[Math.floor(Math.random() * longPool.length)] ?? OFFENSIVE_PLAYBOOK[0];
+          const r = Math.random();
+          offChoice =
+            r < 0.22 ? pickFrom(runPlays) : r < 0.52 ? pickFrom(shortPasses) : r < 0.82 ? pickFrom(mediumPasses) : pickFrom(deepPasses);
         } else {
-          offChoice = mixedPlays[Math.floor(Math.random() * mixedPlays.length)] ?? OFFENSIVE_PLAYBOOK[0];
+          // Balanced 1st & 2nd down mix (~48% Run / ~28% Short / ~16% Medium / ~8% Deep)
+          const r = Math.random();
+          const deepPool = tuning.cpuOffBoost > 1 ? deepPasses : deepPasses.slice(0, 3);
+          if (r < 0.48) offChoice = pickFrom(runPlays);
+          else if (r < 0.76) offChoice = pickFrom(shortPasses);
+          else if (r < 0.92) offChoice = pickFrom(mediumPasses);
+          else offChoice = pickFrom(deepPool);
         }
         initiatePlay(offChoice, userDef);
       }
     },
-    [difficulty, ballOn, toGo, down, clockSeconds, quarter, homeScore, awayScore, initiatePlay]
+    [difficulty, ballOn, toGo, down, clockSeconds, quarter, homeScore, awayScore, possession, isNcaa, initiatePlay]
   );
 
   // Throw football to target receiver index (0..3)
@@ -3952,16 +3980,16 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             const schemeCovBoost = cfg.selectedDefPlay.coverageBonus * 0.011;
             const wrOvrEdge = ((target?.ovr ?? 80) - (nearestDef?.ovr ?? 80)) * 0.004;
             const defContestRaw =
-              defDist < 2.25
-                ? Math.max(0, (2.25 - defDist) * 0.16 * defCovMult + schemeCovBoost - wrOvrEdge)
+              defDist < 2.2
+                ? Math.max(0, (2.2 - defDist) * 0.165 * defCovMult + schemeCovBoost - wrOvrEdge)
                 : 0;
             // NCAA 1-foot inbounds catch rule gives receivers a slight completion edge
             const defContest = defContestRaw * (cfg.isNcaa ? 0.88 : 1);
-            const baseInt = scaleDefenseToDiff ? tuning.intChance : 0.055;
+            const baseInt = scaleDefenseToDiff ? tuning.intChance : 0.048;
             const intProb =
-              defDist < 1.65 && nearestDef
-                ? Math.max(0.015, Math.min(0.22, baseInt + (nearestDef.ovr - 80) * 0.0035 + schemeCovBoost * 0.5))
-                : 0.01;
+              defDist < 1.5 && nearestDef
+                ? Math.max(0.012, Math.min(0.17, baseInt * 0.85 + (nearestDef.ovr - 80) * 0.0028 + schemeCovBoost * 0.4))
+                : 0.007;
 
             // Check Defensive Pass Interference (NFL = Spot Foul; NCAA = Max 15 yds + Auto 1st Down)
             const foulBallOn = Math.round(fieldXToBallOn(ball.targetX, dir));
@@ -4536,14 +4564,35 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             }
 
             const teamObj = ent.team === 'off' ? cfg.offTeam : cfg.defTeam;
-            // Base jersey fill + secondary/white ring
-            ctx.fillStyle = teamObj.primaryColor;
+            const isHomeKitSide = teamObj.id === cfg.homeTeam.id;
+            const activeUniformKit = teamObj.uniforms
+              ? isHomeKitSide
+                ? teamObj.uniforms.home
+                : teamObj.uniforms.away
+              : null;
+            const jerseyFill = activeUniformKit ? activeUniformKit.jerseyColor : teamObj.primaryColor;
+            const helmetBorder = activeUniformKit
+              ? activeUniformKit.helmetColor
+              : ent.team === 'off'
+                ? '#FFFFFF'
+                : teamObj.secondaryColor;
+            const numFill = activeUniformKit ? activeUniformKit.numberColor : '#FFFFFF';
+
+            // Base jersey fill + helmet/pants ring
+            ctx.fillStyle = jerseyFill;
             ctx.beginPath();
             ctx.arc(px, py, radius, 0, Math.PI * 2);
             ctx.fill();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = ent.team === 'off' ? '#FFFFFF' : teamObj.secondaryColor;
+            ctx.lineWidth = activeUniformKit ? 2.6 : 2;
+            ctx.strokeStyle = helmetBorder;
             ctx.stroke();
+
+            if (activeUniformKit) {
+              ctx.fillStyle = activeUniformKit.pantsColor;
+              ctx.beginPath();
+              ctx.arc(px, py + radius - 1.5, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
 
             // Specular helmet crown highlight
             ctx.fillStyle = 'rgba(255,255,255,0.22)';
@@ -4552,7 +4601,7 @@ export const LiveGameCanvas: React.FC<LiveGameCanvasProps> = ({
             ctx.fill();
 
             ctx.font = '700 9px "JetBrains Mono", monospace';
-            ctx.fillStyle = '#FFFFFF';
+            ctx.fillStyle = numFill;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(String(ent.jersey), px, py + 0.5);

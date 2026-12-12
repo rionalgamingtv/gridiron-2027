@@ -293,8 +293,64 @@ export function generateNcaaSeasonSchedule(
   return out;
 }
 
+export function appendNcaaSchoolToSchedule(
+  schedule: ScheduledGame[],
+  newTeam: Team,
+  allTeams: Team[],
+  currentWeek: number
+): ScheduledGame[] {
+  const anyPlayed = schedule.some((g) => g.played);
+  if (!anyPlayed && currentWeek <= 1) {
+    return generateNcaaSeasonSchedule(allTeams);
+  }
+
+  const others = allTeams.filter((t) => t.id !== newTeam.id);
+  const confPeers = others.filter((t) => t.ncaaConference === newTeam.ncaaConference);
+  const nonConfPeers = others.filter((t) => t.ncaaConference !== newTeam.ncaaConference);
+  const pairedOppIds = new Set<string>();
+  const additions: ScheduledGame[] = [];
+
+  for (let w = Math.max(1, currentWeek); w <= 13; w++) {
+    const weekGames = schedule.filter((g) => g.week === w);
+    const busyIds = new Set<string>();
+    weekGames.forEach((g) => {
+      busyIds.add(g.homeTeamId);
+      busyIds.add(g.awayTeamId);
+    });
+
+    const preferConf = w >= 4 && confPeers.length > 0;
+    const pool = preferConf ? [...confPeers, ...nonConfPeers] : [...nonConfPeers, ...confPeers];
+    const idleOpp = pool.find((t) => !busyIds.has(t.id) && !pairedOppIds.has(t.id));
+    const fallbackOpp =
+      idleOpp ??
+      pool.find((t) => !pairedOppIds.has(t.id)) ??
+      others[(w * 7) % others.length];
+
+    if (!fallbackOpp) continue;
+    pairedOppIds.add(fallbackOpp.id);
+    const isConfGame = fallbackOpp.ncaaConference === newTeam.ncaaConference;
+    const isHome = w % 2 === 1;
+    additions.push({
+      id: `ncaa_custom_w${w}_${newTeam.id}_${fallbackOpp.id}`,
+      week: w,
+      homeTeamId: isHome ? newTeam.id : fallbackOpp.id,
+      awayTeamId: isHome ? fallbackOpp.id : newTeam.id,
+      played: false,
+      homeScore: 0,
+      awayScore: 0,
+      isConferenceGame: isConfGame,
+      lockedConferenceGame: isConfGame,
+      ncaaConference: isConfGame ? newTeam.ncaaConference : undefined,
+    });
+  }
+
+  return [...schedule, ...additions];
+}
+
 /**
  * Weekly AP Top 25 & CFP Poll Rankings Engine
+ * Balances undefeated/record resume with Quality Wins (Top-10 / Top-25 / Road),
+ * Quality Losses vs Bad Losses, Strength of Schedule (SOS), Margin, and Head-to-Head.
  */
 export function computeNcaaPollRankings(
   teams: Team[],
@@ -302,49 +358,174 @@ export function computeNcaaPollRankings(
   schedule: ScheduledGame[],
   prevRankMap?: Map<string, number>
 ): { rankings: NcaaPollEntry[]; rankByTeamId: Map<string, number> } {
+  const teamMap = new Map<string, Team>();
   const teamWinPct = new Map<string, number>();
+  const teamOvrMap = new Map<string, number>();
   teams.forEach((t) => {
+    teamMap.set(t.id, t);
     const gp = t.wins + t.losses + t.ties;
     teamWinPct.set(t.id, gp > 0 ? (t.wins + t.ties * 0.5) / gp : 0.5);
+    teamOvrMap.set(t.id, getTeamRatings(t, players).ovr);
   });
 
-  // Compute Strength of Schedule (average opponent win%)
+  // Collect played games per team & compute Strength of Schedule (opponent win%)
+  const playedByTeam = new Map<string, ScheduledGame[]>();
   const oppWinSum = new Map<string, number>();
   const oppCount = new Map<string, number>();
+  const h2hWins = new Map<string, Set<string>>();
+
   schedule.forEach((g) => {
     if (!g.played) return;
+    if (!playedByTeam.has(g.homeTeamId)) playedByTeam.set(g.homeTeamId, []);
+    if (!playedByTeam.has(g.awayTeamId)) playedByTeam.set(g.awayTeamId, []);
+    playedByTeam.get(g.homeTeamId)!.push(g);
+    playedByTeam.get(g.awayTeamId)!.push(g);
+
     oppWinSum.set(g.homeTeamId, (oppWinSum.get(g.homeTeamId) ?? 0) + (teamWinPct.get(g.awayTeamId) ?? 0.5));
     oppCount.set(g.homeTeamId, (oppCount.get(g.homeTeamId) ?? 0) + 1);
     oppWinSum.set(g.awayTeamId, (oppWinSum.get(g.awayTeamId) ?? 0) + (teamWinPct.get(g.homeTeamId) ?? 0.5));
     oppCount.set(g.awayTeamId, (oppCount.get(g.awayTeamId) ?? 0) + 1);
+
+    if (g.homeScore > g.awayScore) {
+      if (!h2hWins.has(g.homeTeamId)) h2hWins.set(g.homeTeamId, new Set());
+      h2hWins.get(g.homeTeamId)!.add(g.awayTeamId);
+    } else if (g.awayScore > g.homeScore) {
+      if (!h2hWins.has(g.awayTeamId)) h2hWins.set(g.awayTeamId, new Set());
+      h2hWins.get(g.awayTeamId)!.add(g.homeTeamId);
+    }
   });
 
+  // Pass 1: Preliminary seedings (1..134) so Quality Wins & Losses know opponent rank tier
+  const prelim = teams.map((t) => {
+    const gp = t.wins + t.losses + t.ties;
+    const winPct = gp > 0 ? (t.wins + t.ties * 0.5) / gp : 0.5;
+    const sos = (oppCount.get(t.id) ?? 0) > 0 ? oppWinSum.get(t.id)! / oppCount.get(t.id)! : 0.5;
+    const ovr = teamOvrMap.get(t.id) ?? 75;
+    const prestige = t.prestige ?? 75;
+    const confMeta = NCAA_CONFERENCES[t.ncaaConference ?? 'IND'];
+    const tierBonus = confMeta?.tier === 'Power 4' ? 36 : t.id === 'ncaa_nd' ? 34 : 10;
+    const ptDiff = gp > 0 ? Math.max(-24, Math.min(28, (t.pf - t.pa) / gp)) : 0;
+    const inertia = gp === 0 ? 1 : Math.max(0.32, 1 - gp * 0.08);
+    const baseScore =
+      gp === 0
+        ? ovr * 9.5 + prestige * 7.2 + tierBonus * 2
+        : winPct * 780 +
+          t.wins * 34 -
+          t.losses * 115 +
+          sos * 210 +
+          (ovr * 3.6 + prestige * 1.5) * inertia +
+          ptDiff * 3.2 +
+          tierBonus;
+    return { id: t.id, baseScore, sos };
+  });
+
+  const prelimRankMap = new Map<string, number>();
+  [...prelim]
+    .sort((a, b) => b.baseScore - a.baseScore)
+    .forEach((p, idx) => prelimRankMap.set(p.id, idx + 1));
+
+  // Pass 2: Full Resume Evaluation with Quality Wins & Quality/Bad Losses
   const scored = teams.map((t) => {
     const gp = t.wins + t.losses + t.ties;
     const winPct = gp > 0 ? (t.wins + t.ties * 0.5) / gp : 0.5;
     const sos = (oppCount.get(t.id) ?? 0) > 0 ? oppWinSum.get(t.id)! / oppCount.get(t.id)! : 0.5;
-    const ovr = getTeamRatings(t, players).ovr;
+    const ovr = teamOvrMap.get(t.id) ?? 75;
     const prestige = t.prestige ?? 75;
-    const tierBonus = NCAA_CONFERENCES[t.ncaaConference ?? 'IND']?.tier === 'Power 4' ? 42 : t.ncaaConference === 'IND' && t.id === 'ncaa_nd' ? 40 : 12;
-    const ptDiff = gp > 0 ? Math.max(-28, Math.min(35, (t.pf - t.pa) / gp)) : 0;
+    const confMeta = NCAA_CONFERENCES[t.ncaaConference ?? 'IND'];
+    const tierBonus = confMeta?.tier === 'Power 4' ? 34 : t.id === 'ncaa_nd' ? 32 : 8;
+    const ptDiff = gp > 0 ? Math.max(-24, Math.min(28, (t.pf - t.pa) / gp)) : 0;
 
-    // Poll formula balances undefeated / 1-loss resume, SOS, preseason prestige, and margin
+    let qualityWins = 0;
+    let top10Wins = 0;
+    let qualityLosses = 0;
+    let badLosses = 0;
+    let gameQualityDelta = 0;
+
+    const myGames = playedByTeam.get(t.id) ?? [];
+    for (const g of myGames) {
+      const isHome = g.homeTeamId === t.id;
+      const oppId = isHome ? g.awayTeamId : g.homeTeamId;
+      const opp = teamMap.get(oppId);
+      const myScore = isHome ? g.homeScore : g.awayScore;
+      const oppScore = isHome ? g.awayScore : g.homeScore;
+      const margin = myScore - oppScore;
+      const oppRank = prelimRankMap.get(oppId) ?? 70;
+      const oppWinPct = teamWinPct.get(oppId) ?? 0.5;
+      const oppOvr = teamOvrMap.get(oppId) ?? 74;
+      const oppConfTier = NCAA_CONFERENCES[opp?.ncaaConference ?? 'IND']?.tier;
+      const isRoadOrNeutral = !isHome || Boolean(g.neutralSite);
+
+      if (margin > 0) {
+        // WIN EVALUATION
+        let winVal = 24;
+        if (oppRank <= 10 || (oppOvr >= 86 && oppWinPct >= 0.65)) {
+          winVal += 58 + (isRoadOrNeutral ? 12 : 0);
+          top10Wins += 1;
+          qualityWins += 1;
+        } else if (oppRank <= 25 || (oppWinPct >= 0.60 && oppOvr >= 79)) {
+          winVal += 34 + (isRoadOrNeutral ? 8 : 0);
+          qualityWins += 1;
+        } else if (oppWinPct >= 0.50 || oppConfTier === 'Power 4') {
+          winVal += 14 + (isRoadOrNeutral ? 4 : 0);
+        } else if (oppWinPct < 0.35 && oppOvr < 74) {
+          winVal += 3; // Minimal credit for defeating struggling lower-tier teams
+        } else {
+          winVal += 8;
+        }
+        // Controlled margin credit (prevents running up 70-pt blowouts from skewing poll)
+        winVal += Math.min(14, Math.floor(margin / 7) * 3);
+        if (margin <= 3 && oppWinPct < 0.40) winVal -= 5;
+        if (g.isConferenceChampionship) winVal += 28;
+        gameQualityDelta += winVal;
+      } else if (margin < 0) {
+        // LOSS EVALUATION (Quality Loss forgiveness vs Bad Loss penalty)
+        const absMargin = Math.abs(margin);
+        const isTop10Opp = oppRank <= 10;
+        const isTop25Opp = oppRank <= 25;
+        const isWeakOpp = oppWinPct < 0.45 || oppRank > 72 || oppOvr < 74;
+
+        let lossDelta = -58;
+        if ((isTop10Opp || (isTop25Opp && isRoadOrNeutral)) && absMargin <= 8) {
+          // Quality Loss: close defeat to an elite / ranked opponent (road/neutral)
+          lossDelta = -26;
+          qualityLosses += 1;
+        } else if (isTop10Opp) {
+          lossDelta = absMargin >= 21 ? -54 : -40;
+          if (absMargin <= 12) qualityLosses += 1;
+        } else if (oppRank <= 35 && absMargin <= 8) {
+          lossDelta = -46;
+        } else if (isWeakOpp) {
+          // Bad Loss: losing to sub-.500 or lower-tier opponent hurts sharply
+          lossDelta = -98 - (isHome ? 14 : 0) - (absMargin >= 17 ? 16 : 0);
+          badLosses += 1;
+        } else if (absMargin >= 21) {
+          lossDelta = -78;
+          badLosses += 1;
+        }
+        gameQualityDelta += lossDelta;
+      }
+    }
+
+    // Taper preseason talent/prestige weight as real game sample grows
+    const inertia = gp === 0 ? 1 : Math.max(0.28, 1 - gp * 0.085);
     const resumeScore =
       gp === 0
         ? ovr * 9.5 + prestige * 7.5 + tierBonus * 2
-        : winPct * 920 +
-          t.wins * 42 -
-          t.losses * 125 +
-          sos * 185 +
-          ovr * 3.8 +
-          prestige * 1.6 +
-          ptDiff * 3.4 +
+        : winPct * 680 +
+          gameQualityDelta +
+          sos * 225 +
+          (ovr * 3.2 + prestige * 1.4) * inertia +
+          ptDiff * 2.8 +
           tierBonus;
 
     return {
       team: t,
       sos,
       score: resumeScore,
+      qualityWins,
+      top10Wins,
+      qualityLosses,
+      badLosses,
     };
   });
 
@@ -354,6 +535,17 @@ export function computeNcaaPollRankings(
   sosOrdered.forEach((item, idx) => sosRankMap.set(item.team.id, idx + 1));
 
   const pollOrdered = [...scored].sort((a, b) => b.score - a.score);
+
+  // Light head-to-head tiebreak swap if adjacent teams are within 28 resume points
+  for (let i = 0; i < pollOrdered.length - 1; i++) {
+    const hi = pollOrdered[i];
+    const lo = pollOrdered[i + 1];
+    if (hi.score - lo.score <= 28 && h2hWins.get(lo.team.id)?.has(hi.team.id)) {
+      pollOrdered[i] = lo;
+      pollOrdered[i + 1] = hi;
+    }
+  }
+
   const rankByTeamId = new Map<string, number>();
 
   const rankings: NcaaPollEntry[] = pollOrdered.map((item, idx) => {
@@ -373,6 +565,11 @@ export function computeNcaaPollRankings(
       confRecordLabel: `${cw}-${cl}`,
       sosRank: sosRankMap.get(t.id) ?? 65,
       firstPlaceVotes: idx === 0 ? 54 : idx === 1 ? 7 : idx === 2 ? 2 : 0,
+      qualityWins: item.qualityWins,
+      top10Wins: item.top10Wins,
+      qualityLosses: item.qualityLosses,
+      badLosses: item.badLosses,
+      resumeScore: Math.round(item.score),
     };
   });
 

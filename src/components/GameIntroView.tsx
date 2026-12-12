@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Globe2, GraduationCap, Play, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { ChevronRight, Globe2, GraduationCap, Palette, Play, RefreshCw, Sparkles, Users } from 'lucide-react';
 import { NCAA_CONFERENCES } from '../data/ncaa2026Teams';
 import { LeagueMode, Team } from '../types/nfl';
 
@@ -12,6 +12,7 @@ interface GameIntroViewProps {
   franchiseSeasonNumber: number;
   onEnterFranchise: () => void;
   onOpenTeamPicker: () => void;
+  onOpenCreateSchool?: () => void;
   onOpenOperations: () => void;
   onStartNewFranchise: () => void;
 }
@@ -25,6 +26,7 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
   franchiseSeasonNumber,
   onEnterFranchise,
   onOpenTeamPicker,
+  onOpenCreateSchool,
   onOpenOperations,
   onStartNewFranchise,
 }) => {
@@ -136,12 +138,21 @@ export const GameIntroView: React.FC<GameIntroViewProps> = ({
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 onClick={onEnterFranchise}
-                className="flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-extrabold text-base shadow-lg transition-all"
+                className="flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-extrabold text-base shadow-lg transition-all whitespace-nowrap"
               >
                 <Play className="w-5 h-5 fill-current" />
                 {isNcaa ? 'Enter College Dynasty' : 'Enter Franchise Mode'}
                 <ChevronRight className="w-4 h-4" />
               </button>
+              {isNcaa && onOpenCreateSchool && (
+                <button
+                  onClick={onOpenCreateSchool}
+                  className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#131A26] hover:bg-[#1C2636] border border-amber-500/45 text-amber-300 font-display font-bold text-sm transition-all whitespace-nowrap shrink-0"
+                >
+                  <Palette className="w-4 h-4" />
+                  Create-A-School
+                </button>
+              )}
             </div>
           </div>
         </div>

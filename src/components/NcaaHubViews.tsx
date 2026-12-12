@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Shuffle,
   Sparkles,
+  Star,
   Trophy,
   UserPlus,
   Users,
@@ -70,6 +71,7 @@ interface NcaaRankingsBowlsViewProps {
   onRandomizeOocSchedule: () => void;
   onStartNextNcaaSeason: () => void;
   onHostCollegeGameday?: () => void;
+  onHostWhiteoutNight?: () => void;
 }
 
 export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
@@ -91,6 +93,7 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
   onRandomizeOocSchedule,
   onStartNextNcaaSeason,
   onHostCollegeGameday,
+  onHostWhiteoutNight,
 }) => {
   const [subTab, setSubTab] = useState<'CFP_BOWLS' | 'POLL' | 'CONFERENCES' | 'SCHEDULE' | 'HEISMAN_RIVALRIES' | 'AWARDS'>(
     initialTab
@@ -422,9 +425,15 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Quality Wins (vs Top 25)</div>
+                    <div className="text-slate-400">Quality Wins / Losses</div>
                     <div className="font-display font-bold text-lg text-white mt-0.5 tabular-nums">
-                      {top25Wins} Top-25 Win{top25Wins === 1 ? '' : 's'} · Pres {uTeam.prestige ?? 80}
+                      {(() => {
+                        const myPoll = rankings.find((r) => r.teamId === uTeam.id);
+                        const qw = myPoll?.qualityWins ?? top25Wins;
+                        const t10 = myPoll?.top10Wins ?? 0;
+                        const bl = myPoll?.badLosses ?? 0;
+                        return `${qw} Q-Win${qw === 1 ? '' : 's'}${t10 > 0 ? ` (${t10} T10)` : ''} · ${bl} Bad L`;
+                      })()}
                     </div>
                   </div>
                   <div>
@@ -447,30 +456,62 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                   </div>
                 </div>
 
-                {onHostCollegeGameday && (
-                  <div className="rounded-xl bg-[#131A26] border border-amber-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5 font-display font-bold text-sm text-white">
-                        <Sparkles className="w-4 h-4 text-amber-400" />
-                        Saturday Campus GameDay Showcase ({seasonYear})
+                {(onHostCollegeGameday || onHostWhiteoutNight) && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                    {onHostCollegeGameday && (
+                      <div className="rounded-xl bg-[#131A26] border border-amber-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-display font-bold text-sm text-white">
+                            <Sparkles className="w-4 h-4 text-amber-400" />
+                            Saturday Campus GameDay ({seasonYear})
+                          </div>
+                          <p className="text-slate-400">
+                            National pregame stage in {uTeam.city} once per season (+4% Fan Interest, +$1.8M NIL Collective, +15 Recruiting Pts).
+                          </p>
+                        </div>
+                        {uTeam.ncaaGamedayHostedYear === seasonYear ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold whitespace-nowrap">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Hosted in {seasonYear}
+                          </span>
+                        ) : (
+                          <button
+                            onClick={onHostCollegeGameday}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold whitespace-nowrap"
+                          >
+                            <Flame className="w-3.5 h-3.5" />
+                            Host Campus GameDay
+                          </button>
+                        )}
                       </div>
-                      <p className="text-slate-400">
-                        Bring the national pregame broadcast to {uTeam.city} once per season (+4% Fan Interest, +$1.8M NIL Collective, +15 Recruiting Pts).
-                      </p>
-                    </div>
-                    {uTeam.ncaaGamedayHostedYear === seasonYear ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold whitespace-nowrap">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Hosted in {seasonYear}
-                      </span>
-                    ) : (
-                      <button
-                        onClick={onHostCollegeGameday}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold whitespace-nowrap"
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        Host Campus GameDay
-                      </button>
+                    )}
+
+                    {onHostWhiteoutNight && (
+                      <div className="rounded-xl bg-[#131A26] border border-sky-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-display font-bold text-sm text-white">
+                            <Star className="w-4 h-4 text-sky-300" />
+                            White-Out Night Atmosphere ({seasonYear})
+                          </div>
+                          <p className="text-slate-400">
+                            Stage a primetime White-Out crowd in {uTeam.city} once per season (+5% Fan Interest, +1 AWR to starters, +10 Recruiting Pts).
+                          </p>
+                        </div>
+                        {uTeam.ncaaWhiteoutHostedYear === seasonYear ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold whitespace-nowrap">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            White-Out Staged
+                          </span>
+                        ) : (
+                          <button
+                            onClick={onHostWhiteoutNight}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold whitespace-nowrap"
+                          >
+                            <Star className="w-3.5 h-3.5" />
+                            Host White-Out Night
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -661,7 +702,7 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                 AP Top 25 &amp; CFP Committee Rankings
               </h2>
               <p className="text-xs text-slate-400">
-                Updated weekly based on win%, opponent strength of schedule (SOS), margin, and conference tier.
+                Updated weekly by Quality Wins (Top-10 / Top-25 / Road), Quality Losses vs Bad Losses, Strength of Schedule (SOS), margin, and head-to-head tiebreaks.
               </p>
             </div>
             <button
@@ -682,6 +723,8 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                   <th className="text-left py-2 px-2">CONF</th>
                   <th className="text-center py-2 px-2">REC</th>
                   <th className="text-center py-2 px-2">CONF REC</th>
+                  <th className="text-center py-2 px-2">Q-WIN</th>
+                  <th className="text-center py-2 px-2">Q-L / BAD L</th>
                   <th className="text-center py-2 px-2">OVR</th>
                   <th className="text-center py-2 px-2">SOS</th>
                   <th className="text-right py-2 px-2">PTS</th>
@@ -693,6 +736,10 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                   if (!t) return null;
                   const ovr = getTeamRatings(t, players).ovr;
                   const isUser = t.id === userTeamId;
+                  const qw = entry.qualityWins ?? 0;
+                  const t10 = entry.top10Wins ?? 0;
+                  const ql = entry.qualityLosses ?? 0;
+                  const bl = entry.badLosses ?? 0;
                   return (
                     <tr
                       key={t.id}
@@ -719,6 +766,14 @@ export const NcaaRankingsBowlsView: React.FC<NcaaRankingsBowlsViewProps> = ({
                       </td>
                       <td className="py-2 px-2 text-center text-white font-semibold">{entry.recordLabel}</td>
                       <td className="py-2 px-2 text-center text-slate-300">{entry.confRecordLabel}</td>
+                      <td className="py-2 px-2 text-center text-emerald-300 font-semibold">
+                        {qw}{t10 > 0 ? ` (${t10} T10)` : ''}
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        <span className="text-sky-300">{ql}</span>
+                        <span className="text-slate-600 mx-0.5">/</span>
+                        <span className={bl > 0 ? 'text-rose-400 font-bold' : 'text-slate-500'}>{bl}</span>
+                      </td>
                       <td className="py-2 px-2 text-center text-emerald-400">{ovr}</td>
                       <td className="py-2 px-2 text-center text-slate-400">#{entry.sosRank}</td>
                       <td className="py-2 px-2 text-right text-slate-200">{entry.points}</td>
@@ -1438,6 +1493,7 @@ interface NcaaComplianceRosterViewProps {
   onHostOfficialVisit?: (recruitId: string) => void;
   onPitchRecruit?: (recruitId: string) => void;
   onToggleCaptain?: (playerId: string) => void;
+  onPitchPlayerReturn?: (playerId: string) => void;
 }
 
 export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> = ({
@@ -1455,6 +1511,7 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
   onHostOfficialVisit,
   onPitchRecruit,
   onToggleCaptain,
+  onPitchPlayerReturn,
 }) => {
   const [section, setSection] = useState<'ROSTER' | 'PORTAL' | 'RECRUITING'>(initialSection);
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
@@ -1753,6 +1810,71 @@ export const NcaaComplianceRosterView: React.FC<NcaaComplianceRosterViewProps> =
               </tbody>
             </table>
           </div>
+
+          {(() => {
+            const draftStockWatch = userRoster
+              .filter((p) => (p.classYear === 'JR' || p.classYear === 'SR') && p.ovr >= 79)
+              .slice(0, 6);
+            if (draftStockWatch.length === 0) return null;
+            return (
+              <div className="rounded-xl bg-[#131A26] border border-sky-400/35 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-white">
+                      NFL Draft Stock &amp; NIL Retention Watch ({draftStockWatch.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Track upperclassmen drawing NFL scouting grades and pitch $1.20M NIL stay deals to lock them out of early declarations or the portal.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono-tabular text-emerald-400 font-semibold">
+                    NIL Collective Left: ${nilRemain.toFixed(2)}M
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  {draftStockWatch.map((p) => {
+                    const projRound =
+                      p.ovr >= 88 ? '1st Round Proj' : p.ovr >= 83 ? '2nd–3rd Round' : 'Day 3 / Priority FA';
+                    const canPitch = Boolean(onPitchPlayerReturn) && !p.nilRetentionLocked && nilRemain >= 1.2;
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            #{p.jersey} {p.name} ({p.position})
+                          </div>
+                          <div className="text-[11px] font-mono-tabular text-amber-300">
+                            {p.classYear} · {p.ovr} OVR · {projRound}
+                          </div>
+                        </div>
+                        {p.nilRetentionLocked ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold shrink-0">
+                            <CheckCircle2 className="w-3 h-3" />
+                            NIL Stay Locked
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!canPitch}
+                            onClick={() => onPitchPlayerReturn?.(p.id)}
+                            className={`px-2.5 py-1.5 rounded text-[11px] font-bold shrink-0 ${
+                              canPitch
+                                ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+                                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {nilRemain < 1.2 ? 'Low NIL' : 'Pitch Stay ($1.2M)'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {incomingCommits.length > 0 && (
             <div className="rounded-xl bg-[#131A26] border border-amber-500/35 p-4 space-y-3">

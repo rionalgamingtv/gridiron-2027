@@ -31,6 +31,7 @@ interface RosterCapViewProps {
   players: Player[];
   userTeamId: string;
   seasonYear?: number;
+  currentWeek?: number;
   franchiseTagUsedYear?: number;
   draftPicks?: DraftPick[];
   onCutPlayer: (playerId: string) => void;
@@ -43,6 +44,15 @@ interface RosterCapViewProps {
   onApplyFranchiseTag?: (playerId: string) => void;
   onToggleCaptain?: (playerId: string) => void;
   onToggleTradeBlock?: (playerId: string) => void;
+  onElevatePracticeSquad?: (candidate: {
+    name: string;
+    position: Position;
+    age: number;
+    ovr: number;
+    spd: number;
+    str: number;
+    awr: number;
+  }) => void;
   onExtendPlayer?: (playerId: string, extraYears: number, newSalary: number) => { accepted: boolean; message: string };
   onShopPlayerTrade?: (params: {
     partnerTeamId: string;
@@ -56,11 +66,33 @@ interface RosterCapViewProps {
 const POS_FILTERS: ('ALL' | Position)[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K'];
 const ALL_POSITIONS: Position[] = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K', 'P'];
 
+const PRACTICE_SQUAD_PROSPECT_BANK: {
+  name: string;
+  position: Position;
+  age: number;
+  ovr: number;
+  spd: number;
+  str: number;
+  awr: number;
+  note: string;
+}[] = [
+  { name: 'Jalen Brooks', position: 'WR', age: 23, ovr: 72, spd: 91, str: 68, awr: 71, note: 'Vertical slot speed & gunner upside' },
+  { name: 'Malik Benson', position: 'CB', age: 22, ovr: 73, spd: 90, str: 70, awr: 72, note: 'Press-man nickel cover corner' },
+  { name: 'Trevor Keegan', position: 'OL', age: 24, ovr: 72, spd: 68, str: 88, awr: 75, note: 'Power-gap guard depth call-up' },
+  { name: 'Kendre Miller', position: 'RB', age: 23, ovr: 74, spd: 89, str: 77, awr: 73, note: 'Explosive one-cut slasher & 3rd down back' },
+  { name: 'Brennan Armstrong', position: 'QB', age: 24, ovr: 70, spd: 82, str: 72, awr: 74, note: 'Lefty RPO emergency QB3' },
+  { name: 'DeWayne Carter', position: 'DL', age: 23, ovr: 73, spd: 77, str: 87, awr: 74, note: 'Interior rotational 3-tech rusher' },
+  { name: 'Ivan Pace Jr.', position: 'LB', age: 24, ovr: 74, spd: 85, str: 80, awr: 76, note: 'A-gap blitzer & special teams demon' },
+  { name: 'Dallin Holker', position: 'TE', age: 24, ovr: 71, spd: 82, str: 78, awr: 72, note: 'Seam stretch move tight end' },
+  { name: 'Kamren Kinchens', position: 'S', age: 22, ovr: 73, spd: 88, str: 73, awr: 76, note: 'Ball-hawking single-high free safety' },
+];
+
 export const RosterCapView: React.FC<RosterCapViewProps> = ({
   teams,
   players,
   userTeamId,
   seasonYear = 2026,
+  currentWeek = 1,
   franchiseTagUsedYear,
   draftPicks,
   onCutPlayer,
@@ -73,6 +105,7 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   onApplyFranchiseTag,
   onToggleCaptain,
   onToggleTradeBlock,
+  onElevatePracticeSquad,
   onExtendPlayer,
   onShopPlayerTrade,
 }) => {
@@ -80,7 +113,7 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
   const [onlyTradeBlock, setOnlyTradeBlock] = useState<boolean>(false);
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'TEAM' | 'INJURIES' | 'SUSPENSIONS'>('TEAM');
+  const [viewMode, setViewMode] = useState<'TEAM' | 'PRACTICE_SQUAD' | 'INJURIES' | 'SUSPENSIONS'>('TEAM');
   const [injuryScope, setInjuryScope] = useState<'ALL' | 'USER' | 'IR'>('ALL');
   const [suspendModalPlayer, setSuspendModalPlayer] = useState<Player | null>(null);
   const [suspendReason, setSuspendReason] = useState<SuspensionReason>('Team Conduct Violation');
@@ -210,6 +243,16 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
               Team Roster
             </button>
             <button
+              onClick={() => setViewMode('PRACTICE_SQUAD')}
+              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap ${
+                viewMode === 'PRACTICE_SQUAD'
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Practice Squad
+            </button>
+            <button
               onClick={() => setViewMode('INJURIES')}
               className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap ${
                 viewMode === 'INJURIES' ? 'bg-orange-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
@@ -229,7 +272,88 @@ export const RosterCapView: React.FC<RosterCapViewProps> = ({
         </div>
       </div>
 
-      {viewMode === 'TEAM' ? (
+      {viewMode === 'PRACTICE_SQUAD' ? (() => {
+        const userClub = teams.find((t) => t.id === userTeamId) ?? activeTeam;
+        const userRosterNames = new Set(
+          players.filter((p) => p.teamId === userClub.id).map((p) => p.name.toLowerCase())
+        );
+        const psUsed = userClub.psElevationsWeek === currentWeek ? userClub.psElevationsCount ?? 0 : 0;
+        const psLeft = Math.max(0, 2 - psUsed);
+        const userCap = calculateTeamPayroll(userClub, players).capSpace;
+        const psCandidates = PRACTICE_SQUAD_PROSPECT_BANK.filter(
+          (c) => !userRosterNames.has(c.name.toLowerCase())
+        ).slice(0, 6);
+
+        return (
+          <div className="rounded-xl bg-[#131A26] border border-white/10 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-2xl text-white">
+                  {userClub.city} Practice Squad &amp; Weekly Call-Ups
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Elevate up to 2 developmental players per week to the active 53-man roster on $1.0M vet/rookie minimum deals.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-mono-tabular">
+                <span className="px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-emerald-500/35 text-emerald-300 font-semibold">
+                  {psLeft} / 2 Week {currentWeek} Call-Ups Left
+                </span>
+                <span className="px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-white/10 text-slate-300">
+                  Cap Space: ${userCap.toFixed(1)}M
+                </span>
+              </div>
+            </div>
+
+            {psCandidates.length === 0 ? (
+              <div className="rounded-lg bg-[#0B0F17] border border-white/10 p-6 text-center text-xs text-slate-400">
+                All current Practice Squad standouts have already been elevated to the active roster.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {psCandidates.map((cand) => {
+                  const canCallUp = Boolean(onElevatePracticeSquad) && psLeft > 0 && userCap >= 1.0;
+                  return (
+                    <div
+                      key={cand.name}
+                      className="rounded-xl bg-[#0B0F17] border border-white/10 p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-sm text-white">{cand.name}</span>
+                          <span className="text-xs font-mono-tabular font-bold text-amber-400">
+                            {cand.position} · {cand.ovr} OVR
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-slate-400">
+                          Age {cand.age} · SPD {cand.spd} · STR {cand.str} · AWR {cand.awr}
+                        </div>
+                        <p className="text-xs text-slate-300 pt-1">{cand.note}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canCallUp}
+                        onClick={() => onElevatePracticeSquad?.(cand)}
+                        className={`w-full px-3 py-2 rounded-lg text-xs font-bold transition-colors ${
+                          canCallUp
+                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {psLeft <= 0
+                          ? 'Weekly Call-Up Limit Reached'
+                          : userCap < 1.0
+                            ? 'Need $1.0M Cap Space'
+                            : 'Elevate to 53-Man ($1.0M)'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })() : viewMode === 'TEAM' ? (
         <>
           {/* Team Selector & Cap Summary */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

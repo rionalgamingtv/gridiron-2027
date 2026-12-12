@@ -57,6 +57,11 @@ export interface NcaaPollEntry {
   sosRank: number;
   firstPlaceVotes: number;
   isConfChampProj?: boolean;
+  qualityWins?: number;
+  top10Wins?: number;
+  qualityLosses?: number;
+  badLosses?: number;
+  resumeScore?: number;
 }
 
 export type SuspensionReason =
@@ -264,6 +269,43 @@ export interface Stadium {
   imageUrl: string;
 }
 
+export interface TeamUniformKit {
+  helmetColor: string;
+  helmetStripeColor: string;
+  jerseyColor: string;
+  numberColor: string;
+  pantsColor: string;
+}
+
+export type NcaaSchoolTier =
+  | 'POWDERPUFF'
+  | 'UNDERDOG'
+  | 'BOWL_CONTENDER'
+  | 'CONFERENCE_ELITE'
+  | 'POWERHOUSE';
+
+export interface CustomNcaaSchoolSpec {
+  id?: string;
+  schoolName: string;
+  state: string;
+  mascot: string;
+  abbr: string;
+  ncaaConference: NcaaConferenceId;
+  primaryColor: string;
+  secondaryColor: string;
+  homeUniform: TeamUniformKit;
+  awayUniform: TeamUniformKit;
+  stadiumName: string;
+  stadiumStyle: StadiumStyle;
+  stadiumCapacity: number;
+  stadiumRoof: 'Open-Air' | 'Retractable' | 'Fixed Dome';
+  stadiumTurf: 'Natural Grass' | 'FieldTurf';
+  offenseTier: NcaaSchoolTier;
+  defenseTier: NcaaSchoolTier;
+  offenseScheme: string;
+  defenseScheme: string;
+}
+
 export interface Team {
   id: string;
   city: string;
@@ -274,6 +316,10 @@ export interface Team {
   division: Division;
   primaryColor: string;
   secondaryColor: string;
+  uniforms?: {
+    home: TeamUniformKit;
+    away: TeamUniformKit;
+  };
   stadium: Stadium;
   coaches: {
     gm?: Coach;
@@ -312,6 +358,9 @@ export interface Team {
   captainIds?: string[];
   tradeBlockPlayerIds?: string[];
   ncaaGamedayHostedYear?: number;
+  ncaaWhiteoutHostedYear?: number;
+  psElevationsWeek?: number;
+  psElevationsCount?: number;
 }
 
 export interface BillionaireBuyer {

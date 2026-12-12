@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Calendar, Mic2, Monitor, Palette, Play, RefreshCw, Settings, ShieldAlert, Shuffle, Trophy, Users } from 'lucide-react';
 import { CombineDraftView } from './components/CombineDraftView';
+import { CreateNcaaSchoolModal } from './components/CreateNcaaSchoolModal';
 import { CreateTeamBuilder } from './components/CreateTeamBuilder';
 import { EspnTickerStrip, EspnTrackerView } from './components/EspnTrackerView';
 import { FreeAgencyView } from './components/FreeAgencyView';
@@ -39,6 +40,8 @@ import {
 import {
   NCAA_CONFERENCES,
   NCAA_SCHOLARSHIP_LIMIT,
+  NCAA_SCHOOL_TIER_META,
+  buildCustomNcaaSchoolAndRoster,
   createInitialNcaaTeamsAndPlayers,
   generateNcaaRecruitPool,
 } from './data/ncaa2026Teams';
@@ -47,6 +50,7 @@ import {
   ChampionRecord,
   Coach,
   CoachRole,
+  CustomNcaaSchoolSpec,
   DefGameplanEmphasis,
   Difficulty,
   DraftPick,
@@ -92,6 +96,7 @@ import {
   computeLeagueTeamRankings,
   computeNflPlayersOfWeek,
   computeNflPowerRankings,
+  createEmptyCareerStats,
   ensureDraftPicks,
   ensureTeamStaff,
   findBlacklistEntry,
@@ -120,6 +125,7 @@ import {
   simulateCpuGame,
 } from './utils/franchiseEngine';
 import {
+  appendNcaaSchoolToSchedule,
   applyNcaaAwardsRewards,
   computeHeismanWatch,
   computeNcaaPollRankings,
@@ -340,14 +346,21 @@ function createFreshNcaaFranchise(selectedTeamId = 'ncaa_osu'): FranchiseSaveSta
 }
 
 function normalizeNcaaSave(parsed: FranchiseSaveState): FranchiseSaveState {
+  const pureNcaaTeams = (parsed.teams ?? []).filter((t) => t.ncaaConference != null);
+  const teams = pureNcaaTeams.length >= 100 ? pureNcaaTeams : createInitialNcaaTeamsAndPlayers().teams;
+  const userTeamExists = teams.some((t) => t.id === parsed.userTeamId);
+  const userTeamId = userTeamExists ? parsed.userTeamId : 'ncaa_osu';
+
   const poll =
-    parsed.ncaaPoll && parsed.ncaaPoll.length > 0
+    parsed.ncaaPoll && parsed.ncaaPoll.length > 0 && parsed.ncaaPoll.some((e) => teams.some((t) => t.id === e.teamId))
       ? parsed.ncaaPoll
-      : computeNcaaPollRankings(parsed.teams, parsed.players, parsed.schedule ?? []).rankings;
+      : computeNcaaPollRankings(teams, parsed.players ?? [], parsed.schedule ?? []).rankings;
+
   return {
     ...parsed,
     leagueMode: 'NCAA',
-    teams: parsed.teams.map((t, idx) => ensureTeamStaff(t, idx)),
+    teams: teams.map((t, idx) => ensureTeamStaff(t, idx)),
+    userTeamId,
     schedule: parsed.schedule ?? [],
     preseasonSchedule: parsed.leaguePhase === 'SPRING_PRACTICE' ? parsed.preseasonSchedule ?? [] : [],
     retiredPlayers: parsed.retiredPlayers ?? [],
@@ -370,8 +383,13 @@ function normalizeNcaaSave(parsed: FranchiseSaveState): FranchiseSaveState {
 }
 
 function normalizeNflSave(parsed: FranchiseSaveState): FranchiseSaveState {
+  const pureNflTeams = (parsed.teams ?? []).filter((t) => !t.ncaaConference);
+  const teams = pureNflTeams.length >= 32 ? pureNflTeams : createInitialTeamsAndPlayers().teams;
+  const userTeamExists = teams.some((t) => t.id === parsed.userTeamId);
+  const userTeamId = userTeamExists ? parsed.userTeamId : 'buf';
+
   const dYear = parsed.draftYear ?? parsed.seasonYear + 1;
-  const neededProspects = Math.max(260, parsed.teams.length * 7 + 36);
+  const neededProspects = Math.max(260, teams.length * 7 + 36);
   const sYear = parsed.seasonYear ?? 2026;
   const fallbackHost = pickNextDraftHost(undefined, dYear);
   const existingNflIds = new Set([
@@ -384,7 +402,8 @@ function normalizeNflSave(parsed: FranchiseSaveState): FranchiseSaveState {
   return {
     ...parsed,
     leagueMode: 'NFL',
-    teams: parsed.teams.map((t, idx) => ensureTeamStaff(t, idx)),
+    teams: teams.map((t, idx) => ensureTeamStaff(t, idx)),
+    userTeamId,
     players:
       missingInitialFreeAgents.length > 0
         ? [...parsed.players, ...missingInitialFreeAgents]
@@ -409,10 +428,10 @@ function normalizeNflSave(parsed: FranchiseSaveState): FranchiseSaveState {
     draftHostVenue: parsed.draftHostVenue ?? fallbackHost.venue,
     superBowlVenue: parsed.superBowlVenue ?? 'SoFi Stadium',
     superBowlCity: parsed.superBowlCity ?? 'Inglewood, CA',
-    draftPicks: ensureDraftPicks(parsed.teams, parsed.draftPicks ?? [], dYear),
+    draftPicks: ensureDraftPicks(teams, parsed.draftPicks ?? [], dYear),
     prospects:
       parsed.prospects &&
-      (parsed.draftActive || parsed.prospects.length >= parsed.teams.length * 7)
+      (parsed.draftActive || parsed.prospects.length >= teams.length * 7)
         ? parsed.prospects
         : generateDraftClass(dYear, neededProspects),
     scoutingPoints: parsed.scoutingPoints ?? 15,
@@ -438,7 +457,8 @@ function loadSavedFranchiseForMode(mode: LeagueMode): {
       const raw = localStorage.getItem(STORAGE_KEY_NCAA);
       if (raw) {
         const parsed = JSON.parse(raw) as FranchiseSaveState;
-        if (parsed && parsed.teams?.length >= 100 && parsed.players?.length > 1000) {
+        const hasNcaaTeams = parsed.teams?.some((t) => t.ncaaConference != null);
+        if (parsed && hasNcaaTeams && (parsed.teams?.length ?? 0) >= 100) {
           return {
             save: normalizeNcaaSave(parsed),
             updatedFromPriorVersion: parsed.appUpdateVersion !== APP_UPDATE_VERSION,
@@ -464,7 +484,8 @@ function loadSavedFranchiseForMode(mode: LeagueMode): {
     const raw = localStorage.getItem(STORAGE_KEY_NFL);
     if (raw) {
       const parsed = JSON.parse(raw) as FranchiseSaveState;
-      if (parsed && parsed.teams?.length >= 32 && parsed.players?.length > 400) {
+      const hasOnlyNflTeams = parsed.teams?.length > 0 && !parsed.teams.some((t) => t.ncaaConference != null);
+      if (parsed && hasOnlyNflTeams && (parsed.teams?.length ?? 0) >= 32) {
         return {
           save: normalizeNflSave(parsed),
           updatedFromPriorVersion: parsed.appUpdateVersion !== APP_UPDATE_VERSION,
@@ -578,6 +599,7 @@ export default function App() {
   const [teamPickerSearch, setTeamPickerSearch] = useState('');
   const [teamPickerConf, setTeamPickerConf] = useState<'ALL' | NcaaConferenceId>('ALL');
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
+  const [showCreateSchoolModal, setShowCreateSchoolModal] = useState(false);
   const [showWin11Installer, setShowWin11Installer] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -2438,6 +2460,205 @@ export default function App() {
     });
   };
 
+  const handleHostWhiteoutNight = () => {
+    setState((prev) => {
+      if (prev.leagueMode !== 'NCAA') return prev;
+      const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);
+      if (!uTeam || uTeam.ncaaWhiteoutHostedYear === prev.seasonYear) return prev;
+      const boostIds = new Set(
+        prev.players
+          .filter((p) => p.teamId === uTeam.id && p.recruitStatus !== 'INCOMING_COMMIT' && !isPlayerUnavailable(p))
+          .sort((a, b) => b.ovr - a.ovr)
+          .slice(0, 11)
+          .map((p) => p.id)
+      );
+      return {
+        ...prev,
+        scoutingPoints: prev.scoutingPoints + 10,
+        teams: prev.teams.map((t) =>
+          t.id === uTeam.id
+            ? {
+                ...t,
+                ncaaWhiteoutHostedYear: prev.seasonYear,
+                fanInterest: Math.min(100, t.fanInterest + 5),
+              }
+            : t
+        ),
+        players: prev.players.map((p) =>
+          boostIds.has(p.id) ? { ...p, awr: Math.min(99, p.awr + 1) } : p
+        ),
+        news: ([
+          {
+            id: `news_whiteout_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'OPERATIONS',
+            headline: `White-Out Night Staged at ${uTeam.stadium.name} (${uTeam.abbr})`,
+            detail: `${uTeam.city} ${uTeam.name} ignite a sold-out White-Out night atmosphere: +5% Fan Interest, +1 AWR to starters, and +10 Recruiting Points.`,
+            teamId: uTeam.id,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handlePitchPlayerReturn = (playerId: string) => {
+    setState((prev) => {
+      if (prev.leagueMode !== 'NCAA') return prev;
+      const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);
+      const target = prev.players.find((p) => p.id === playerId && p.teamId === prev.userTeamId);
+      if (!uTeam || !target || target.nilRetentionLocked) return prev;
+      const budget = uTeam.nilCollectivesBudgetM ?? 14;
+      const spent = uTeam.nilSpentM ?? 0;
+      if (budget - spent < 1.2) return prev;
+      const deal: NilDealRecord = {
+        id: `nil_stay_${Date.now()}_${target.id}`,
+        playerId: target.id,
+        sponsorName: `${uTeam.city} Legacy Stay Collective`,
+        tier: 'COLLECTIVE',
+        annualValueM: 1.2,
+        yearsRemaining: 1,
+        moraleBoost: 4,
+        retentionLock: true,
+        signedWeek: prev.currentWeek,
+      };
+      return {
+        ...prev,
+        teams: prev.teams.map((t) =>
+          t.id === uTeam.id
+            ? {
+                ...t,
+                nilSpentM: Number(((t.nilSpentM ?? 0) + 1.2).toFixed(2)),
+                fanInterest: Math.min(100, t.fanInterest + 2),
+              }
+            : t
+        ),
+        players: prev.players.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                awr: Math.min(99, p.awr + 1),
+                nilValueM: Number(((p.nilValueM ?? 0.5) + 1.2).toFixed(2)),
+                nilBrandPartner: deal.sponsorName,
+                nilContractYears: 1,
+                nilRetentionLocked: true,
+              }
+            : p
+        ),
+        nilDeals: [deal, ...(prev.nilDeals ?? [])].slice(0, 120),
+        news: ([
+          {
+            id: `news_stay_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'FREE_AGENCY',
+            headline: `NIL Stay Locked: ${target.name} Commits Return to ${uTeam.abbr}`,
+            detail: `$1.20M NIL collective package secures ${target.classYear ?? 'JR'} ${target.position} (${target.ovr} OVR) away from Transfer Portal & early NFL Draft buzz.`,
+            teamId: uTeam.id,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
+  const handleElevatePracticeSquad = (candidate: {
+    name: string;
+    position: Position;
+    age: number;
+    ovr: number;
+    spd: number;
+    str: number;
+    awr: number;
+  }) => {
+    setState((prev) => {
+      if (prev.leagueMode !== 'NFL') return prev;
+      const uTeam = prev.teams.find((t) => t.id === prev.userTeamId);
+      if (!uTeam) return prev;
+      const usedThisWeek =
+        uTeam.psElevationsWeek === prev.currentWeek ? (uTeam.psElevationsCount ?? 0) : 0;
+      if (usedThisWeek >= 2) return prev;
+      const payroll = calculateTeamPayroll(uTeam, prev.players);
+      if (payroll.capSpace < 1.0) return prev;
+      if (prev.players.some((p) => p.teamId === uTeam.id && p.name.toLowerCase() === candidate.name.toLowerCase())) {
+        return prev;
+      }
+      const takenJerseys = new Set(
+        prev.players.filter((p) => p.teamId === uTeam.id).map((p) => p.jersey)
+      );
+      let jersey = 88;
+      for (let j = 10; j <= 99; j++) {
+        if (!takenJerseys.has(j)) {
+          jersey = j;
+          break;
+        }
+      }
+      const newPlayer: Player = {
+        id: `ps_${uTeam.id}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        name: candidate.name,
+        position: candidate.position,
+        teamId: uTeam.id,
+        age: candidate.age,
+        jersey,
+        ovr: candidate.ovr,
+        peakOvr: Math.min(92, candidate.ovr + 5),
+        spd: candidate.spd,
+        str: candidate.str,
+        awr: candidate.awr,
+        salary: 1.0,
+        yearsLeft: 1,
+        askingPrice: 1.2,
+        discipline: 90,
+        suspensionWeeks: 0,
+        totalSuspensions: 0,
+        rookieSeasonYear: prev.seasonYear,
+        stats: {
+          gamesPlayed: 0,
+          passYards: 0,
+          passTD: 0,
+          completions: 0,
+          attempts: 0,
+          interceptions: 0,
+          rushYards: 0,
+          rushTD: 0,
+          recYards: 0,
+          recTD: 0,
+          receptions: 0,
+          tackles: 0,
+          sacks: 0,
+          defInt: 0,
+          fgMade: 0,
+          fgAtt: 0,
+          fumbles: 0,
+        },
+        careerStats: createEmptyCareerStats(),
+      };
+      return {
+        ...prev,
+        teams: prev.teams.map((t) =>
+          t.id === uTeam.id
+            ? {
+                ...t,
+                psElevationsWeek: prev.currentWeek,
+                psElevationsCount: usedThisWeek + 1,
+              }
+            : t
+        ),
+        players: [newPlayer, ...prev.players],
+        news: ([
+          {
+            id: `news_ps_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'FREE_AGENCY',
+            headline: `${uTeam.abbr} Elevate ${candidate.position} ${candidate.name} from Practice Squad`,
+            detail: `Activated to 53-man roster for Week ${prev.currentWeek} on a $1.0M minimum deal (${usedThisWeek + 1}/2 weekly call-ups used).`,
+            teamId: uTeam.id,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
   const handleExtendPlayer = (
     playerId: string,
     extraYears: number,
@@ -3833,6 +4054,47 @@ export default function App() {
     });
   };
 
+  const handleCreateNcaaSchool = (spec: CustomNcaaSchoolSpec) => {
+    setState((prev) => {
+      if (prev.leagueMode !== 'NCAA') return prev;
+      const { team, roster } = buildCustomNcaaSchoolAndRoster(spec, prev.seasonYear);
+      const nextTeams = [...prev.teams, team];
+      const nextPlayers = [...prev.players, ...roster];
+      const nextSchedule =
+        prev.currentWeek <= 13
+          ? appendNcaaSchoolToSchedule(prev.schedule, team, nextTeams, prev.currentWeek)
+          : prev.schedule;
+      const pollRes = computeNcaaPollRankings(nextTeams, nextPlayers, nextSchedule);
+      const rankedTeams = nextTeams.map((t) => ({
+        ...t,
+        apRank: pollRes.rankByTeamId.get(t.id) ?? null,
+      }));
+      const confLabel = NCAA_CONFERENCES[spec.ncaaConference].shortName;
+      const offLabel = NCAA_SCHOOL_TIER_META[spec.offenseTier].label;
+      const defLabel = NCAA_SCHOOL_TIER_META[spec.defenseTier].label;
+
+      return {
+        ...prev,
+        userTeamId: team.id,
+        teams: rankedTeams,
+        players: nextPlayers,
+        schedule: nextSchedule,
+        ncaaPoll: pollRes.rankings,
+        news: ([
+          {
+            id: `news_ncaa_school_${Date.now()}`,
+            week: prev.currentWeek,
+            category: 'EXPANSION',
+            headline: `New FBS Program Launched: ${team.city} ${team.name} Join ${confLabel}!`,
+            detail: `${spec.stadiumName} (${spec.stadiumCapacity.toLocaleString()} cap) opens with ${offLabel} Offense & ${defLabel} Defense.`,
+            teamId: team.id,
+          } satisfies NewsItem,
+          ...prev.news,
+        ] as NewsItem[]).slice(0, 60),
+      };
+    });
+  };
+
   const handleScheduleExpansion = (spec: PendingExpansion) => {
     setState((prev) => {
       if (prev.leagueMode === 'NCAA') return prev;
@@ -4568,6 +4830,7 @@ export default function App() {
             franchiseSeasonNumber={state.franchiseSeasonNumber}
             onEnterFranchise={() => setAppMode('FRANCHISE')}
             onOpenTeamPicker={() => setShowTeamPicker(true)}
+            onOpenCreateSchool={() => setShowCreateSchoolModal(true)}
             onOpenOperations={() => setAppMode('OPERATIONS')}
             onStartNewFranchise={() => {
               if (
@@ -5563,6 +5826,7 @@ export default function App() {
                   onHostOfficialVisit={handleHostOfficialVisit}
                   onPitchRecruit={handlePitchRecruit}
                   onToggleCaptain={handleToggleTeamCaptain}
+                  onPitchPlayerReturn={handlePitchPlayerReturn}
                 />
               ) : (
                 <RosterCapView
@@ -5571,12 +5835,14 @@ export default function App() {
                   draftPicks={state.draftPicks}
                   userTeamId={state.userTeamId}
                   seasonYear={state.seasonYear}
+                  currentWeek={state.currentWeek}
                   franchiseTagUsedYear={state.franchiseTagUsedYear}
                   onCutPlayer={handleCutPlayer}
                   onRestructurePlayer={handleRestructurePlayer}
                   onApplyFranchiseTag={handleApplyFranchiseTag}
                   onToggleCaptain={handleToggleTeamCaptain}
                   onToggleTradeBlock={handleToggleTradeBlock}
+                  onElevatePracticeSquad={handleElevatePracticeSquad}
                   onExtendPlayer={handleExtendPlayer}
                   onShopPlayerTrade={handleExecuteTrade}
                   onSuspendPlayer={handleSuspendPlayer}
@@ -6086,6 +6352,7 @@ export default function App() {
                   onRandomizeOocSchedule={handleRandomizeSchedule}
                   onStartNextNcaaSeason={handleStartNextNcaaSeason}
                   onHostCollegeGameday={handleHostCollegeGameday}
+                  onHostWhiteoutNight={handleHostWhiteoutNight}
                 />
               ) : (
                 <LeaguePlayoffsView
@@ -6185,6 +6452,22 @@ export default function App() {
         </div>
       )}
 
+      {/* NCAA CREATE-A-SCHOOL STUDIO MODAL */}
+      {showCreateSchoolModal && isNcaa && (
+        <CreateNcaaSchoolModal
+          existingTeams={state.teams}
+          seasonYear={state.seasonYear}
+          onCreateSchool={(spec) => {
+            handleCreateNcaaSchool(spec);
+            setShowCreateSchoolModal(false);
+            setShowTeamPicker(false);
+            setAppMode('FRANCHISE');
+            setActiveTab('GAMEDAY');
+          }}
+          onCancel={() => setShowCreateSchoolModal(false)}
+        />
+      )}
+
       {/* FRANCHISE / PROGRAM PICKER MODAL */}
       {showTeamPicker && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
@@ -6198,11 +6481,23 @@ export default function App() {
                 </h2>
                 <p className="text-xs text-slate-400">
                   {isNcaa
-                    ? 'Switch active college program across all 11 conferences + Independents, filter by conference, or reset your NCAA dynasty.'
+                    ? 'Switch active college program across all 11 conferences + Independents, or create a custom FBS school.'
                     : 'Switch active club, create a custom team with city/state/colors, sync 2026–27 rosters, or open NFL Operations.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {isNcaa && (
+                  <button
+                    onClick={() => {
+                      setShowTeamPicker(false);
+                      setShowCreateSchoolModal(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    Create-A-School
+                  </button>
+                )}
                 {!isNcaa && (
                   <button
                     onClick={() => {

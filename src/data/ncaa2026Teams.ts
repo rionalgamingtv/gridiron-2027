@@ -3,8 +3,10 @@ import {
   CollegeClassYear,
   Coach,
   Conference,
+  CustomNcaaSchoolSpec,
   Division,
   NcaaConferenceId,
+  NcaaSchoolTier,
   Player,
   PlayerSeasonStats,
   Position,
@@ -782,4 +784,227 @@ export function generateNcaaRecruitPool(signingYear: number, count = 180): Playe
     out.push(recruit);
   }
   return out.sort((a, b) => b.ovr - a.ovr);
+}
+
+export const NCAA_SCHOOL_TIER_META: Record<
+  NcaaSchoolTier,
+  {
+    label: string;
+    shortDesc: string;
+    starOvr: number;
+    starterOvr: number;
+    prestigeScore: number;
+    nilBudgetM: number;
+    coachOvr: number;
+  }
+> = {
+  POWDERPUFF: {
+    label: 'Powderpuff',
+    shortDesc: 'Cupcake / FCS-level startup rebuild (63–68 OVR)',
+    starOvr: 70,
+    starterOvr: 65,
+    prestigeScore: 54,
+    nilBudgetM: 2.4,
+    coachOvr: 67,
+  },
+  UNDERDOG: {
+    label: 'Underdog',
+    shortDesc: 'Scrappy Mid-Major / Group-of-5 challenger (71–76 OVR)',
+    starOvr: 78,
+    starterOvr: 73,
+    prestigeScore: 68,
+    nilBudgetM: 5.2,
+    coachOvr: 74,
+  },
+  BOWL_CONTENDER: {
+    label: 'Bowl Contender',
+    shortDesc: 'Solid 7–9 win program with playmakers (78–83 OVR)',
+    starOvr: 84,
+    starterOvr: 79,
+    prestigeScore: 78,
+    nilBudgetM: 9.8,
+    coachOvr: 80,
+  },
+  CONFERENCE_ELITE: {
+    label: 'Conf Elite',
+    shortDesc: 'Conference championship contender (84–89 OVR)',
+    starOvr: 90,
+    starterOvr: 85,
+    prestigeScore: 88,
+    nilBudgetM: 16.5,
+    coachOvr: 87,
+  },
+  POWERHOUSE: {
+    label: 'Powerhouse',
+    shortDesc: 'Blueblood National Championship juggernaut (90–96 OVR)',
+    starOvr: 95,
+    starterOvr: 90,
+    prestigeScore: 96,
+    nilBudgetM: 24.5,
+    coachOvr: 93,
+  },
+};
+
+const OFFENSE_POSITIONS = new Set<Position>(['QB', 'RB', 'WR', 'TE', 'OL']);
+
+export function buildCustomNcaaSchoolAndRoster(
+  spec: CustomNcaaSchoolSpec,
+  seasonYear = 2026
+): { team: Team; roster: Player[] } {
+  const schoolId =
+    spec.id ?? `ncaa_custom_${spec.abbr.toLowerCase().replace(/[^a-z0-9]/g, '')}_${Date.now().toString(36)}`;
+  const seed = hashSeed(schoolId);
+  const offMeta = NCAA_SCHOOL_TIER_META[spec.offenseTier];
+  const defMeta = NCAA_SCHOOL_TIER_META[spec.defenseTier];
+  const combinedPrestige = Math.round((offMeta.prestigeScore + defMeta.prestigeScore) / 2);
+  const legacy = conferenceToLegacyPair(spec.ncaaConference, seed);
+
+  const slots: { pos: Position; jersey: number; isStar: boolean; delta: number; cls: CollegeClassYear }[] = [
+    { pos: 'QB', jersey: 7, isStar: true, delta: 1, cls: 'JR' },
+    { pos: 'QB', jersey: 14, isStar: false, delta: -6, cls: 'FR' },
+    { pos: 'RB', jersey: 22, isStar: true, delta: 0, cls: 'JR' },
+    { pos: 'RB', jersey: 28, isStar: false, delta: -5, cls: 'SO' },
+    { pos: 'WR', jersey: 1, isStar: true, delta: 1, cls: 'JR' },
+    { pos: 'WR', jersey: 8, isStar: false, delta: -2, cls: 'SO' },
+    { pos: 'WR', jersey: 17, isStar: false, delta: -5, cls: 'FR' },
+    { pos: 'TE', jersey: 85, isStar: false, delta: -2, cls: 'JR' },
+    { pos: 'OL', jersey: 71, isStar: false, delta: 0, cls: 'SR' },
+    { pos: 'OL', jersey: 74, isStar: false, delta: -2, cls: 'JR' },
+    { pos: 'OL', jersey: 65, isStar: false, delta: -3, cls: 'SO' },
+    { pos: 'OL', jersey: 77, isStar: false, delta: -1, cls: 'SR' },
+    { pos: 'OL', jersey: 68, isStar: false, delta: -4, cls: 'FR' },
+    { pos: 'DL', jersey: 90, isStar: true, delta: 1, cls: 'JR' },
+    { pos: 'DL', jersey: 94, isStar: false, delta: -2, cls: 'SO' },
+    { pos: 'DL', jersey: 99, isStar: false, delta: -3, cls: 'SR' },
+    { pos: 'LB', jersey: 44, isStar: true, delta: 0, cls: 'JR' },
+    { pos: 'LB', jersey: 54, isStar: false, delta: -4, cls: 'SO' },
+    { pos: 'LB', jersey: 58, isStar: false, delta: -5, cls: 'FR' },
+    { pos: 'CB', jersey: 21, isStar: true, delta: 0, cls: 'JR' },
+    { pos: 'CB', jersey: 24, isStar: false, delta: -4, cls: 'SO' },
+    { pos: 'S', jersey: 27, isStar: false, delta: -2, cls: 'SR' },
+    { pos: 'S', jersey: 29, isStar: false, delta: -5, cls: 'FR' },
+    { pos: 'K', jersey: 39, isStar: false, delta: -2, cls: 'JR' },
+    { pos: 'P', jersey: 49, isStar: false, delta: -4, cls: 'SR' },
+  ];
+
+  const usedNames = new Set<string>();
+  const roster: Player[] = slots.map((slot, idx) => {
+    const isOff = OFFENSE_POSITIONS.has(slot.pos);
+    const meta = isOff ? offMeta : defMeta;
+    const avgTierStar = Math.round((offMeta.starOvr + defMeta.starOvr) / 2);
+    const rawBase =
+      slot.pos === 'K' || slot.pos === 'P'
+        ? Math.round((offMeta.starterOvr + defMeta.starterOvr) / 2)
+        : slot.isStar
+          ? meta.starOvr
+          : meta.starterOvr;
+    const ovr = Math.max(58, Math.min(97, rawBase + slot.delta));
+    let pName = `${FIRST_NAMES[(seed + idx * 7) % FIRST_NAMES.length]} ${LAST_NAMES[(seed + idx * 13) % LAST_NAMES.length]}`;
+    while (usedNames.has(pName)) {
+      pName = `${FIRST_NAMES[(seed + idx * 7 + usedNames.size) % FIRST_NAMES.length]} ${LAST_NAMES[(seed + idx * 13 + usedNames.size * 3) % LAST_NAMES.length]}`;
+    }
+    usedNames.add(pName);
+
+    const player = buildCollegePlayer(schoolId, idx + 1, seed + avgTierStar, {
+      name: pName,
+      position: slot.pos,
+      jersey: slot.jersey,
+      ovr,
+      classYear: slot.cls,
+      nilBonus: slot.isStar ? 0.3 : 0,
+    });
+    player.rookieSeasonYear = seasonYear;
+    return player;
+  });
+
+  const initialSpent = Number(
+    roster
+      .filter((p) => p.nilBrandPartner)
+      .reduce((sum, p) => sum + (p.nilValueM ?? 0), 0)
+      .toFixed(2)
+  );
+  const nilBudget = Number(
+    Math.max((offMeta.nilBudgetM + defMeta.nilBudgetM) / 2, initialSpent + 4.5).toFixed(1)
+  );
+
+  const hcOvr = Math.round((offMeta.coachOvr + defMeta.coachOvr) / 2);
+  const makeCoach = (role: Coach['role'], idxOffset: number, ovr: number, scheme: string, specialty: string): Coach => ({
+    id: `${schoolId}_coach_${role.toLowerCase()}`,
+    name: `${FIRST_NAMES[(seed + idxOffset * 3) % FIRST_NAMES.length]} ${LAST_NAMES[(seed + idxOffset * 7) % LAST_NAMES.length]}`,
+    role,
+    ovr,
+    age: 39 + ((seed + idxOffset * 5) % 21),
+    scheme,
+    salary: Number((ovr >= 88 ? 7.8 : ovr >= 80 ? 3.8 : 1.4).toFixed(1)),
+    yearsLeft: 5,
+    specialty,
+    background: 'College HC',
+    pedigree: `${spec.schoolName} Custom Staff`,
+  });
+
+  const stadiumStyle = spec.stadiumStyle;
+  const confMeta = NCAA_CONFERENCES[spec.ncaaConference];
+
+  const team: Team = {
+    id: schoolId,
+    city: spec.schoolName,
+    state: spec.state,
+    name: spec.mascot,
+    schoolMascot: spec.mascot,
+    abbr: spec.abbr,
+    conference: legacy.conference,
+    division: legacy.division,
+    ncaaConference: spec.ncaaConference,
+    prestige: combinedPrestige,
+    apRank: null,
+    cfpRank: null,
+    confWins: 0,
+    confLosses: 0,
+    nilCollectivesBudgetM: nilBudget,
+    nilSpentM: initialSpent,
+    primaryColor: spec.primaryColor,
+    secondaryColor: spec.secondaryColor,
+    uniforms: {
+      home: spec.homeUniform,
+      away: spec.awayUniform,
+    },
+    stadium: {
+      name: spec.stadiumName,
+      city: `${spec.schoolName}, ${spec.state}`,
+      style: stadiumStyle,
+      roof: spec.stadiumRoof,
+      turf: spec.stadiumTurf,
+      capacity: spec.stadiumCapacity,
+      condition: 98,
+      luxurySuitesLevel: combinedPrestige >= 88 ? 5 : combinedPrestige >= 76 ? 3 : 2,
+      scoreboardLevel: combinedPrestige >= 88 ? 5 : combinedPrestige >= 76 ? 4 : 2,
+      concessionsLevel: 4,
+      trainingFacilityLevel: combinedPrestige >= 88 ? 5 : combinedPrestige >= 76 ? 4 : 2,
+      imageUrl: STADIUM_IMAGES[stadiumStyle],
+    },
+    coaches: {
+      gm: makeCoach('GM', 1, Math.max(66, hcOvr - 1), 'NIL Collective & Portal', 'Recruiting & Retention'),
+      hc: makeCoach('HC', 2, hcOvr, `${spec.offenseScheme} / ${spec.defenseScheme}`, 'Program Builder'),
+      oc: makeCoach('OC', 3, offMeta.coachOvr, spec.offenseScheme, `${offMeta.label} Offense`),
+      dc: makeCoach('DC', 4, defMeta.coachOvr, spec.defenseScheme, `${defMeta.label} Defense`),
+      stc: makeCoach('STC', 5, Math.max(66, hcOvr - 3), 'Special Teams Ace', 'Kick Coverage & Returns'),
+      qbc: makeCoach('QBC', 6, Math.max(66, offMeta.coachOvr - 2), 'QB Mechanics & Reads', 'Pocket & RPO Command'),
+    },
+    wins: 0,
+    losses: 0,
+    ties: 0,
+    pf: 0,
+    pa: 0,
+    ownerFunds: Number((confMeta.tvPayoutM + 14).toFixed(1)),
+    ownerName: `${spec.schoolName} Athletic Department`,
+    ownershipSharePct: 100,
+    ticketPrice: combinedPrestige >= 88 ? 105 : combinedPrestige >= 76 ? 68 : 34,
+    concessionPrice: 14,
+    fanInterest: Math.min(98, Math.max(54, combinedPrestige + 4)),
+    deadMoney: 0,
+    isExpansion: true,
+    joinedSeasonYear: seasonYear,
+  };
+
+  return { team, roster };
 }
